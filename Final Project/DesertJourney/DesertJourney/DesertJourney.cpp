@@ -208,6 +208,73 @@ void Sky::cleanup() {
     glDeleteProgram(programID);
 }
 
+struct Sand {
+	GLfloat vertex_buffer_data[18] = {   // two triangles y = 0 for ground plane (temp)
+        -500.0f, 0.0f, -500.0f,
+         500.0f, 0.0f,  500.0f,
+         500.0f, 0.0f, -500.0f,
+
+        -500.0f, 0.0f, -500.0f,
+        -500.0f, 0.0f,  500.0f,
+         500.0f, 0.0f,  500.0f
+    };
+
+    float uvScale = 0.01; //texture repeats every 4 
+
+	GLuint vertexArrayID = 0, vertexBufferID = 0;
+    GLuint textureID = 0, programID = 0;
+    GLuint mvpMatrixID = 0, textureSamplerID = 0, uvScaleID = 0;
+
+    void initialize(const char *texturePath) {
+        glGenVertexArrays(1, &vertexArrayID);
+        glBindVertexArray(vertexArrayID);
+
+        glGenBuffers(1, &vertexBufferID);
+        glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(vertex_buffer_data), vertex_buffer_data, GL_STATIC_DRAW);
+
+		programID = LoadShadersFromFile("../DesertJourney/shader/sand.vert", "../DesertJourney/shader/sand.frag");
+        if (programID == 0)
+		{
+			std::cerr << "Failed to load shaders." << std::endl;
+		}
+		mvpMatrixID      = glGetUniformLocation(programID, "MVP");
+        textureSamplerID = glGetUniformLocation(programID, "textureSampler");
+        uvScaleID        = glGetUniformLocation(programID, "uvScale");
+        textureID = LoadTextureTileBox(texturePath);
+        glBindVertexArray(0);
+	}
+
+	void render(glm::mat4 cameraMatrix) {
+		glBindVertexArray(vertexArrayID); 
+		glUseProgram(programID);
+
+		glEnableVertexAttribArray(0);
+		glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
+		glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, 0);
+
+		 glm::mat4 mvp = cameraMatrix;   // positions are already in world space
+        glUniformMatrix4fv(mvpMatrixID, 1, GL_FALSE, &mvp[0][0]);
+        glUniform1f(uvScaleID, uvScale);
+
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, textureID);
+        glUniform1i(textureSamplerID, 0);
+
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+
+        glDisableVertexAttribArray(0);
+        glBindVertexArray(0);
+	}
+
+	void cleanup() {
+        glDeleteBuffers(1, &vertexBufferID);
+        glDeleteVertexArrays(1, &vertexArrayID);   
+		glDeleteTextures(1, &textureID);
+        glDeleteProgram(programID);
+    }
+};
+
 struct MyBot {
 	// Shader variable IDs
 	GLuint mvpMatrixID;
@@ -794,7 +861,7 @@ int main(void)
 		return -1;
 	}
 
-	GLuint testTex = LoadTextureTileBox("../DesertJourney/assets/textures/sky.png");
+	GLuint testTex = LoadTextureTileBox("../DesertJourney/assets/textures/DesertSky.png");
 	
 	// Background
 	glClearColor(0.2f, 0.2f, 0.25f, 0.0f);
@@ -809,6 +876,9 @@ int main(void)
 	//skybox init
 	Sky sky;
 	sky.initialize();
+
+	Sand sand;
+    sand.initialize("../DesertJourney/assets/textures/Sandtextures/dense_sand_diff_4k.jpg");
 
 	// Camera setup
     glm::mat4 viewMatrix, projectionMatrix;
@@ -839,6 +909,7 @@ int main(void)
 		viewMatrix = glm::lookAt(eye_center, lookat, up);
 		sky.render(projectionMatrix, viewMatrix, eye_center);
 		glm::mat4 vp = projectionMatrix * viewMatrix;
+		sand.render(vp);
 		bot.render(vp);
 
 		// FPS tracking 
@@ -865,6 +936,7 @@ int main(void)
 	// Clean up
 	bot.cleanup();
 	sky.cleanup();
+	sand.cleanup();
 	// Close OpenGL window and terminate GLFW
 	glfwTerminate();
 
