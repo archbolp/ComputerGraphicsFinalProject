@@ -1,0 +1,126 @@
+CSU4405 Computer Graphics 2026
+Final Project Guideline
+Binh-Son Hua
+Trinity College Dublin
+In the final project, you will develop a computer graphics application to showcase the
+techniques you have learned in the module in a single framework.
+The project theme is Tracing the Unbounded World. This project is
+strictly individual (no groupwork). The total mark for the project is 60%.
+Your project will be demonstrated in your project deliverables.
+If generative AI is used to assist your coding, make sure you understand your code. You
+may additionally be required to demonstrate your working program to the lecturer upon
+request, and your final mark could be adjusted based on your understanding of your
+program, regardless of the completeness of the submitted code.
+Your application is required to include the following features:
+Q1: Basic features (10%)
+- The application is implemented in C/C++, using shader-based OpenGL 3.3.
+The application must be developed based on code base from your labs.
+Using third-party code (e.g., from LearnOpenGL open sources) without strong
+justification will result in mark deductions.
+- A minimum frame rate of 15 FPS must be achieved when running OpenGL rendering
+on an entry-level GPU. Refer to Lab 4 on how frame rate is calculated and displayed
+in the window title.
+- Basic features covered in Lab 1, 2, 3, 4: geometry rendering, texture mapping,
+lighting and shadow, and animation. Animation should include object movement
+and skeletal animation with skinning applied.
+- User interaction and camera-control: User should be able to move around the
+scene using the keyboard and/or the mouse. The camera should be controllable
+(using up, down, left, right keys or mouse buttons). At a minimum, implement
+moving forwards and backwards, turning left and turning right.
+Q2: Real-time rendering and shading (20%)
+- Infinite scene. When the camera moves, the application should simulate an
+endingless effect, demonstrating that the camera can move without going out of the
+scene. Infinite perception should not only include a skybox or a planar surface, but
+should handle foreground objects as well.
+- Screen-space effects. Your application should support the following two screen-
+space post-processing effects: bloom and ambient occlusion.
+Q3: Global illumination (15%)
+- Ray traced effects. Ray tracing or path tracing should be to support the following
+effects. Pick one effect in each group to implement: (1) mirror reflection, glass
+refraction, caustics, and (2) diffuse interreflection, soft shadowing. The application
+should allow seamless blending of ray traced images to OpenGL rendering while
+maintaining rendering at interactive rates (at least 1 FPS due to extra compute spent
+for tracing). Tip: use threads, acceleration data structure, and compile your code
+with cmake -DCMAKE_BUILD_TYPE=Release .. to make the application run in
+release mode.
+Q4: Deliverables (15%)
+The deliverables of the final project includes:
+- A final report (max 4 pages) that includes:
+(1) an introduction of your application (what is it about, what features you
+implement, what is your achievement);
+(2) progress report that demonstrates the development of the application over time
+by showing at least 5 screenshots that capture the application rendering at each
+stage of the development;
+(3) a discussion on the quality and robustness of the application;
+(4) a discussion on current limitation and potential future work.
+(5) an acknowledgement paragraph for any peers helping or discussing with you in
+the project, and for any open data and source code used.
+- An illustrative mp4 video that captures the final state of your application.
+The videos should be maximum 5 minutes long and should clearly demonstrate all
+features. Please consider providing a voiceover and/or overlaid text/arrows, etc. The
+video should illustrate the main results of your application.
+By default, we request for permission to show your demo videos for reference to
+future deliveries of this module. You can opt-out if you do not want your work to be
+shown to the next class by sending an email to notify the lecturer.
+- All source code, Git history, and 3D scene data (C++ code, shaders, model files)
+packaged in a zip file. Note that a Git repository that stores all the history of your
+code development is required.
+For the project report, it is recommended that you use Overleaf and LaTeX and follow
+the ACM SIGGRAPH template to write your report.
+• A template on Overleaf is provided here:
+https://www.overleaf.com/read/vtbyjvngrzgz#e28726
+• Trinity College Dublin provides professional Overleaf subscriptions for staff and
+students. https://www.overleaf.com/edu/tcd
+Submit all your deliverables to Blackboard.
+• Please avoid submitting large files to Blackboard during the last minute as the
+server could be unresponsive.
+Timeline
+• Early submission: Tuesday, December 22, 2026 at 23:59 (midnight).
+As an incentive, all early submissions receive 5% mark bonus, i.e., a perfect
+project gets maximum 65 marks.
+• Final submission: Tuesday, December 29, 2026 at 23:59 (midnight).
+• Late submissions are accepted until Tuesday, January 05, 2026 at 23:59
+(midnight). Late submission receives up to 50 out of 60% maximum project
+mark.
+• After January 05, the submission system will be closed. No further submissions
+are allowed after this date.
+• In the event of multiple submissions, only the latest submission on Blackboard is
+counted for marking.
+Evaluation criteria
+The project is 60% of the total module marks. Q1-Q3 will be evaluated based on the
+technical quality, complexity, and robustness. Q4 deliverables will be evaluated based
+on originality, creativity, and content quality.
+- Note that not showing the progress report will result in significant deduction in the
+technical marks. If you forgot to capture screenshots during the development, you
+can disable some of your code and take screenshots. Keep a Git history will help in
+this case.
+- For each feature implemented, simple features will receive lower scores, while
+elaborate or well-designed features will receive more. Merely attempting a section
+does not imply the full score indicated.
+- In rare occasions, the lecturer might request for a demo of the project if the
+submission package has insufficient details for a proper evaluation. If you fail to
+show up for the demo, you will be reported as absent and will receive a significant
+mark deduction to your project.
+- Academic dishonesty and misconduct (e.g., plagiarism, fabrication) are strictly not
+tolerated. Doing so will result in a penalty for your project evaluation.
+AI coding policies
+- You are not allowed to use AI to generate the project deliverables, or write the report
+on your behalf. Doing so will result in a zero mark for your entire project.
+- You can make use of AI coding tools to assist your development, but you are
+required to be 100% responsible for the code you submit. Upon request, if you are
+not able to explain your code and deliverables good enough, your mark will be
+adjusted based on the level of your understanding of the work.
+- You can explore AI pretrained models to create 3D assets for your application such
+as 3D geometry, textures. Give credits in such cases (which model is used for such
+content generation).
+- It is fine to use some external libraries to load assets, again, please acknowledge
+this in the report.
+- It is allowed to use a library for some special effect, extra to the core functionality,
+such as physics, as long as this is acknowledged in the report. If in doubt, ask the
+lecturer or the demonstrators.
+- Do not use a graphics engine (e.g., UE4, Unity, etc.) for this project. This is a test of
+your ability to program the basic 3D graphics functionality covered in class, so no
+higher-level libraries or engines should be used for rendering, animation, etc.
+- You can use OpenGL version >= 3.3 as well as other window framework such as SDL
+if you need some additional features there, but you will need to provide a
+justification in the report.
