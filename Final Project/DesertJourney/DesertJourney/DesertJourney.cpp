@@ -32,8 +32,8 @@ static glm::vec3 eye_center(0.0f, 100.0f, 400.0f);
 static glm::vec3 lookat(0.0f, 0.0f, 0.0f);
 static glm::vec3 up(0.0f, 1.0f, 0.0f);
 static float FoV = 45.0f;
-static float zNear = 100.0f;
-static float zFar = 1500.0f; 
+static float zNear = 0.1f;
+static float zFar = 1000.0f; 
 
 // Lighting  
 static glm::vec3 lightIntensity(5e6f, 5e6f, 5e6f);
@@ -42,6 +42,171 @@ static glm::vec3 lightPosition(-275.0f, 500.0f, 800.0f);
 // Animation 
 static bool playAnimation = true;
 static float playbackSpeed = 2.0f;
+
+static GLuint LoadTextureTileBox(const char *texture_file_path) {
+    int w, h, channels;
+    uint8_t* img = stbi_load(texture_file_path, &w, &h, &channels, 3);
+    GLuint texture;
+    glGenTextures(1, &texture);  
+    glBindTexture(GL_TEXTURE_2D, texture);  
+
+    // To tile textures on a box, we set wrapping to repeat
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);	
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    if (img) {
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, img);
+        glGenerateMipmap(GL_TEXTURE_2D);
+    } else {
+        std::cout << "Failed to load texture " << texture_file_path << std::endl;
+    }
+    stbi_image_free(img);
+
+    return texture;
+}
+struct Sky {
+    glm::vec3 position;
+    glm::vec3 scale;
+
+    GLfloat vertex_buffer_data[72] = {
+        // Front 
+        -1,-1, 1,   1,-1, 1,   1, 1, 1,  -1, 1, 1,
+        // Back 
+         1,-1,-1,  -1,-1,-1,  -1, 1,-1,   1, 1,-1,
+        // Left 
+        -1,-1,-1,  -1,-1, 1,  -1, 1, 1,  -1, 1,-1,
+        // Right 
+         1,-1, 1,   1,-1,-1,   1, 1,-1,   1, 1, 1,
+        // Top
+        -1, 1, 1,   1, 1, 1,   1, 1,-1,  -1, 1,-1,
+        // Bottom 
+        -1,-1,-1,  1,-1,-1,  1,-1, 1,  -1,-1, 1
+    };
+
+    GLuint index_buffer_data[36] = {
+         0, 1, 2,   0, 2, 3,
+         4, 5, 6,   4, 6, 7,
+         8, 9,10,   8,10,11,
+        12,13,14,  12,14,15,
+        16,17,18,  16,18,19,
+        20,21,22,  20,22,23
+    };
+GLfloat uv_buffer_data[48] = {};
+    GLuint vertexArrayID = 0, vertexBufferID = 0, indexBufferID = 0, uvBufferID = 0;
+    GLuint textureID = 0, programID = 0, mvpMatrixID = 0, textureSamplerID = 0;
+
+    void initialize();
+    void render(glm::mat4 projectionMatrix, glm::mat4 viewMatrix, glm::vec3 cameraPosition);
+    void cleanup();
+};
+
+void Sky::initialize() {
+    position = glm::vec3(0.0f);
+    scale = glm::vec3(zFar * 0.5f); //big enpugh to cover buildings
+
+    const float e = 0.001f; //fixes sky clipping issue 
+    // Front
+    uv_buffer_data[0] = 1.0f/4.0f + e; uv_buffer_data[1] = 2.0f/3.0f - e;
+    uv_buffer_data[2] = 2.0f/4.0f - e; uv_buffer_data[3] = 2.0f/3.0f - e;
+    uv_buffer_data[4] = 2.0f/4.0f - e; uv_buffer_data[5] = 1.0f/3.0f + e;
+    uv_buffer_data[6] = 1.0f/4.0f + e; uv_buffer_data[7] = 1.0f/3.0f + e;
+
+    // Back
+    uv_buffer_data[8]  = 3.0f/4.0f + e; uv_buffer_data[9]  = 2.0f/3.0f - e;
+    uv_buffer_data[10] = 4.0f/4.0f - e; uv_buffer_data[11] = 2.0f/3.0f - e;
+    uv_buffer_data[12] = 4.0f/4.0f - e; uv_buffer_data[13] = 1.0f/3.0f + e;
+    uv_buffer_data[14] = 3.0f/4.0f + e; uv_buffer_data[15] = 1.0f/3.0f + e;
+
+    // Left
+    uv_buffer_data[16] = 0.0f/4.0f + e; uv_buffer_data[17] = 2.0f/3.0f - e;
+    uv_buffer_data[18] = 1.0f/4.0f - e; uv_buffer_data[19] = 2.0f/3.0f - e;
+    uv_buffer_data[20] = 1.0f/4.0f - e; uv_buffer_data[21] = 1.0f/3.0f + e;
+    uv_buffer_data[22] = 0.0f/4.0f + e; uv_buffer_data[23] = 1.0f/3.0f + e;
+
+    // Right
+    uv_buffer_data[24] = 2.0f/4.0f + e; uv_buffer_data[25] = 2.0f/3.0f - e;
+    uv_buffer_data[26] = 3.0f/4.0f - e; uv_buffer_data[27] = 2.0f/3.0f - e;
+    uv_buffer_data[28] = 3.0f/4.0f - e; uv_buffer_data[29] = 1.0f/3.0f + e;
+    uv_buffer_data[30] = 2.0f/4.0f + e; uv_buffer_data[31] = 1.0f/3.0f + e;
+
+    // Top
+    uv_buffer_data[32] = 1.0f/4.0f + e; uv_buffer_data[33] = 1.0f/3.0f - e;
+    uv_buffer_data[34] = 2.0f/4.0f - e; uv_buffer_data[35] = 1.0f/3.0f - e;
+    uv_buffer_data[36] = 2.0f/4.0f - e; uv_buffer_data[37] = 0.0f/3.0f + e;
+    uv_buffer_data[38] = 1.0f/4.0f + e; uv_buffer_data[39] = 0.0f/3.0f + e;
+
+    // Bottom
+    uv_buffer_data[40] = 1.0f/4.0f + e; uv_buffer_data[41] = 3.0f/3.0f - e;
+    uv_buffer_data[42] = 2.0f/4.0f - e; uv_buffer_data[43] = 3.0f/3.0f - e;
+    uv_buffer_data[44] = 2.0f/4.0f - e; uv_buffer_data[45] = 2.0f/3.0f + e;
+    uv_buffer_data[46] = 1.0f/4.0f + e; uv_buffer_data[47] = 2.0f/3.0f + e;
+
+    glGenVertexArrays(1, &vertexArrayID); // Create vertex array
+    glBindVertexArray(vertexArrayID);
+    glGenBuffers(1, &vertexBufferID);// Vertex buffer
+    glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(vertex_buffer_data), vertex_buffer_data, GL_STATIC_DRAW);
+    glGenBuffers(1, &uvBufferID); // UV buffer
+    glBindBuffer(GL_ARRAY_BUFFER, uvBufferID);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(uv_buffer_data), uv_buffer_data, GL_STATIC_DRAW);
+    glGenBuffers(1, &indexBufferID); // Index buffer
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBufferID);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(index_buffer_data), index_buffer_data, GL_STATIC_DRAW);
+
+    programID = LoadShadersFromFile("../DesertJourney/shader/sky.vert", "../DesertJourney/shader/sky.frag"); // Load skybox shaders
+    if (programID == 0) {
+        std::cerr << "Failed to load skybox shaders." << std::endl;
+    }
+    mvpMatrixID = glGetUniformLocation(programID, "MVP");
+    textureSamplerID = glGetUniformLocation(programID, "textureSampler");//handler for mvp and texture sampler
+    textureID = LoadTextureTileBox("../DesertJourney/assets/textures/DesertSky.png");//load texture
+    glBindVertexArray(0);// Unbind array
+}
+void Sky::render(glm::mat4 projectionMatrix, glm::mat4 viewMatrix, glm::vec3 cameraPosition) {
+    (void)cameraPosition; // The view matrix is used to keep the sky centred on the camera.
+    glDepthFunc(GL_LEQUAL); //no depth, fixes buildings not renderind
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+    glUseProgram(programID);
+
+    glm::mat4 skyView = glm::mat4(glm::mat3(viewMatrix));
+    glm::mat4 modelMatrix = glm::scale(glm::mat4(1.0f), scale); // sky stays centred for camera
+    glm::mat4 mvp = projectionMatrix * skyView * modelMatrix; //= 1 matrix
+    glUniformMatrix4fv(mvpMatrixID, 1, GL_FALSE, &mvp[0][0]);// send to shader 
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, textureID);
+    glUniform1i(textureSamplerID, 0);
+
+    glBindVertexArray(vertexArrayID);
+    glEnableVertexAttribArray(0);//vertex positions vec3
+    glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, (void*)0);
+    glEnableVertexAttribArray(2); // uv cordinates vec2
+    glBindBuffer(GL_ARRAY_BUFFER, uvBufferID);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 0, (void*)0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBufferID);
+    glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, (void*)0);//draw skybox
+
+    glDisableVertexAttribArray(0);
+    glDisableVertexAttribArray(2);//disabel arrays
+    glBindVertexArray(0);
+    glDepthMask(GL_TRUE);// turn depth back to normal for grass and building
+    glDepthFunc(GL_LESS);
+    glEnable(GL_CULL_FACE);
+}
+
+void Sky::cleanup() {
+    glDeleteTextures(1, &textureID);
+    glDeleteBuffers(1, &vertexBufferID);
+    glDeleteBuffers(1, &indexBufferID);
+    glDeleteBuffers(1, &uvBufferID);
+    glDeleteVertexArrays(1, &vertexArrayID);
+    glDeleteProgram(programID);
+}
 
 struct MyBot {
 	// Shader variable IDs
@@ -608,7 +773,7 @@ int main(void)
 	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
 	// Open a window and create its OpenGL context
-	window = glfwCreateWindow(windowWidth, windowHeight, "Lab 4", NULL, NULL);
+	window = glfwCreateWindow(windowWidth, windowHeight, "Desert Journey", NULL, NULL);
 	if (window == NULL)
 	{
 		std::cerr << "Failed to open a GLFW window." << std::endl;
@@ -629,6 +794,8 @@ int main(void)
 		return -1;
 	}
 
+	GLuint testTex = LoadTextureTileBox("../DesertJourney/assets/textures/sky.png");
+	
 	// Background
 	glClearColor(0.2f, 0.2f, 0.25f, 0.0f);
 
@@ -638,6 +805,10 @@ int main(void)
 	// Our 3D character
 	MyBot bot;
 	bot.initialize();
+
+	//skybox init
+	Sky sky;
+	sky.initialize();
 
 	// Camera setup
     glm::mat4 viewMatrix, projectionMatrix;
@@ -666,6 +837,7 @@ int main(void)
 
 		// Rendering
 		viewMatrix = glm::lookAt(eye_center, lookat, up);
+		sky.render(projectionMatrix, viewMatrix, eye_center);
 		glm::mat4 vp = projectionMatrix * viewMatrix;
 		bot.render(vp);
 
@@ -679,7 +851,7 @@ int main(void)
 			fTime = 0;
 			
 			std::stringstream stream;
-			stream << std::fixed << std::setprecision(2) << "Lab 4 | Frames per second (FPS): " << fps;
+			stream << std::fixed << std::setprecision(2) << "Desert Journey | Frames per second (FPS): " << fps;
 			glfwSetWindowTitle(window, stream.str().c_str());
 		}
 
@@ -692,7 +864,7 @@ int main(void)
 
 	// Clean up
 	bot.cleanup();
-
+	sky.cleanup();
 	// Close OpenGL window and terminate GLFW
 	glfwTerminate();
 
