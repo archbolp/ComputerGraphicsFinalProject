@@ -28,8 +28,10 @@ static int windowHeight = 768;
 static void key_callback(GLFWwindow *window, int key, int scancode, int action, int mode);
 
 // Camera
-static glm::vec3 eye_center(0.0f, 100.0f, 400.0f);
-static glm::vec3 lookat(0.0f, 0.0f, 0.0f);
+// default static glm::vec3 eye_center(0.0f, 100.0f, 400.0f);
+// default static glm::vec3 lookat(0.0f, 0.0f, 0.0f);
+static glm::vec3 eye_center(15.0f, 6.0f, 15.0f);
+static glm::vec3 lookat(0.0f, 2.0f, 0.0f);
 static glm::vec3 up(0.0f, 1.0f, 0.0f);
 static float FoV = 45.0f;
 static float zNear = 0.1f;
@@ -219,7 +221,7 @@ struct Sand {
          500.0f, 0.0f,  500.0f
     };
 
-    float uvScale = 0.01; //texture repeats every 4 
+    float uvScale = 0.25; //texture repeats every 4 
 
 	GLuint vertexArrayID = 0, vertexBufferID = 0;
     GLuint textureID = 0, programID = 0;
@@ -274,6 +276,232 @@ struct Sand {
         glDeleteProgram(programID);
     }
 };
+
+struct Building {
+	glm::vec3 position;		// Position of the box 
+	glm::vec3 scale;		// Size of the box in each axis
+	float rotationAngle;        //turn of axis in degrees
+	glm::vec3 rotationAxis;     //axis of rotation
+
+	GLfloat vertex_buffer_data[72] = {	// Vertex definition for box
+		// Front face
+		-1.0f, -1.0f, 1.0f, 
+		1.0f, -1.0f, 1.0f, 
+		1.0f, 1.0f, 1.0f, 
+		-1.0f, 1.0f, 1.0f, 
+		
+		// Back face 
+		1.0f, -1.0f, -1.0f, 
+		-1.0f, -1.0f, -1.0f, 
+		-1.0f, 1.0f, -1.0f, 
+		1.0f, 1.0f, -1.0f,
+		
+		// Left face
+		-1.0f, -1.0f, -1.0f, 
+		-1.0f, -1.0f, 1.0f, 
+		-1.0f, 1.0f, 1.0f, 
+		-1.0f, 1.0f, -1.0f, 
+
+		// Right face 
+		1.0f, -1.0f, 1.0f, 
+		1.0f, -1.0f, -1.0f, 
+		1.0f, 1.0f, -1.0f, 
+		1.0f, 1.0f, 1.0f,
+
+		// Top face
+		-1.0f, 1.0f, 1.0f, 
+		1.0f, 1.0f, 1.0f, 
+		1.0f, 1.0f, -1.0f, 
+		-1.0f, 1.0f, -1.0f, 
+
+		// Bottom face
+		-1.0f, -1.0f, -1.0f, 
+		1.0f, -1.0f, -1.0f, 
+		1.0f, -1.0f, 1.0f, 
+		-1.0f, -1.0f, 1.0f, 
+	};
+
+	GLuint index_buffer_data[36] = {		// 12 triangle faces of a box
+		0, 1, 2, 	
+		0, 2, 3, 
+		
+		4, 5, 6, 
+		4, 6, 7, 
+
+		8, 9, 10, 
+		8, 10, 11, 
+
+		12, 13, 14, 
+		12, 14, 15, 
+
+		16, 17, 18, 
+		16, 18, 19, 
+
+		20, 21, 22, 
+		20, 22, 23, 
+	};
+
+
+    // TODO: Define UV buffer data
+    // ---------------------------
+	GLfloat uv_buffer_data[48] = {
+		// Front
+		0.0f, 1.0f,
+		1.0f, 1.0f,
+		1.0f, 0.0f,
+		0.0f, 0.0f,
+		// Back
+		0.0f, 1.0f,
+		1.0f, 1.0f,
+		1.0f, 0.0f,
+		0.0f, 0.0f,
+		// Left
+		0.0f, 1.0f,
+		1.0f, 1.0f,
+		1.0f, 0.0f,
+		0.0f, 0.0f,
+		// Right
+		0.0f, 1.0f,
+		1.0f, 1.0f,
+		1.0f, 0.0f,
+		0.0f, 0.0f,
+		// Top - we do not want texture the top
+		0.0f, 0.0f,
+		0.0f, 0.0f,
+		0.0f, 0.0f,
+		0.0f, 0.0f,
+		// Bottom - we do not want texture the bottom
+		0.0f, 0.0f,
+		0.0f, 0.0f,
+		0.0f, 0.0f,
+		0.0f, 0.0f,
+	};
+    // ---------------------------
+    
+	// OpenGL buffers
+	GLuint vertexArrayID; 
+	GLuint vertexBufferID; 
+	GLuint indexBufferID; 
+	GLuint uvBufferID;
+	GLuint textureID;
+
+	// Shader variable IDs
+	GLuint mvpMatrixID;
+	GLuint textureSamplerID;
+	GLuint programID;
+
+	void initialize(glm::vec3 position, glm::vec3 scale, float rotationAngle, glm::vec3 rotationAxis, GLuint textureID, GLuint programID) {
+		// Define scale of the building geometry
+		this->position = position;
+		this->scale = scale;
+		this->rotationAngle = rotationAngle;
+		this->rotationAxis = rotationAxis;
+		this->textureID = textureID; //added for differnt building textures
+		this->programID = programID; //load once
+
+		// Create a vertex array object
+		glGenVertexArrays(1, &vertexArrayID);
+		glBindVertexArray(vertexArrayID);
+
+		
+		for (int face = 0; face < 4; ++face) {
+
+			float repeatU = (face < 2 ? scale.x : scale.z) * 0.5f;  //makes textures loop so its not stretched
+			float repeatV = scale.y * 0.5f;
+
+			
+			for (int i = face * 4; i < face * 4 + 4; ++i) {
+				uv_buffer_data[2 * i]     *= repeatU;
+				uv_buffer_data[2 * i + 1] *= repeatV;
+			}
+		}
+
+		// Create a vertex buffer object to store the vertex data		
+		glGenBuffers(1, &vertexBufferID);
+		glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
+		glBufferData(GL_ARRAY_BUFFER, sizeof(vertex_buffer_data), vertex_buffer_data, GL_STATIC_DRAW);
+
+		// TODO: Create a vertex buffer object to store the UV data
+		// --------------------------------------------------------
+		glGenBuffers(1, &uvBufferID);
+		glBindBuffer(GL_ARRAY_BUFFER, uvBufferID);
+		glBufferData(GL_ARRAY_BUFFER, sizeof(uv_buffer_data), uv_buffer_data,GL_STATIC_DRAW);
+        // --------------------------------------------------------
+
+		// Create an index buffer object to store the index data that defines triangle faces
+		glGenBuffers(1, &indexBufferID);
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBufferID);
+		glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(index_buffer_data), index_buffer_data, GL_STATIC_DRAW);
+
+		// Get a handle for our "MVP" uniform
+		mvpMatrixID = glGetUniformLocation(programID, "MVP");
+
+		// Get a handle for our "textureSampler" uniform
+		textureSamplerID = glGetUniformLocation(programID,"textureSampler");
+
+        // TODO: Load a texture 
+
+        // TODO: Get a handle to texture sampler 
+        // -------------------------------------
+        // -------------------------------------
+	}
+
+	void render(glm::mat4 cameraMatrix) {
+		glBindVertexArray(vertexArrayID); //binding for sky and grass
+		glUseProgram(programID);
+
+		glEnableVertexAttribArray(0);
+		glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
+		glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, 0);
+
+		glEnableVertexAttribArray(2);
+		glBindBuffer(GL_ARRAY_BUFFER, uvBufferID);
+		glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 0, 0);
+
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBufferID);
+
+		// TODO: Model transform 
+		// -----------------------
+        glm::mat4 modelMatrix = glm::mat4(1.0f);    
+		modelMatrix = glm::translate(modelMatrix, position);//positioning box
+		modelMatrix = glm::rotate(modelMatrix, glm::radians(rotationAngle), rotationAxis); //rotating box
+        // Scale the box along each axis to make it look like a building
+		modelMatrix = glm::scale(modelMatrix, scale);
+        // -----------------------
+
+		// Set model-view-projection matrix
+		glm::mat4 mvp = cameraMatrix * modelMatrix;
+		glUniformMatrix4fv(mvpMatrixID, 1, GL_FALSE, &mvp[0][0]);
+
+		// TODO: Enable UV buffer and texture sampler
+		// ------------------------------------------
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, textureID);
+		glUniform1i(textureSamplerID, 0);
+        // ------------------------------------------
+
+		// Draw the box
+		glDrawElements(
+			GL_TRIANGLES,      // mode
+			36,    			   // number of indices
+			GL_UNSIGNED_INT,   // type
+			(void*)0           // element array buffer offset
+		);
+
+		glDisableVertexAttribArray(0);
+		glDisableVertexAttribArray(1);
+        glDisableVertexAttribArray(2);
+
+		glBindVertexArray(0);
+	}
+
+	void cleanup() {
+		glDeleteBuffers(1, &vertexBufferID);
+		glDeleteBuffers(1, &indexBufferID);
+		glDeleteVertexArrays(1, &vertexArrayID);
+		glDeleteBuffers(1, &uvBufferID);
+	}
+}; 
 
 struct MyBot {
 	// Shader variable IDs
@@ -861,8 +1089,6 @@ int main(void)
 		return -1;
 	}
 
-	GLuint testTex = LoadTextureTileBox("../DesertJourney/assets/textures/DesertSky.png");
-	
 	// Background
 	glClearColor(0.2f, 0.2f, 0.25f, 0.0f);
 
@@ -879,6 +1105,20 @@ int main(void)
 
 	Sand sand;
     sand.initialize("../DesertJourney/assets/textures/Sandtextures/dense_sand_diff_4k.jpg");
+
+	std::vector<GLuint> buildingTextures;
+	buildingTextures.push_back(LoadTextureTileBox("../DesertJourney/assets/textures/BuildingTextures/defense_wall/textures/defense_wall_02_diff_4k.jpg"));
+	buildingTextures.push_back(LoadTextureTileBox("../DesertJourney/assets/textures/BuildingTextures/old_stone_wall/textures/old_stone_wall_diff_4k.jpg"));
+	buildingTextures.push_back(LoadTextureTileBox("../DesertJourney/assets/textures/BuildingTextures/rock_wall/textures/rock_wall_11_diff_4k.jpg"));
+	GLuint buildingProgramID = LoadShadersFromFile("../DesertJourney/shader/box.vert", "../DesertJourney/shader/box.frag");
+	if (buildingProgramID == 0) {
+		std::cerr << "Failed to load building shaders." << std::endl;
+	}
+	srand(42);   // fixed seed = consistant layouts
+	std::vector<Building> buildings(3);
+	buildings[0].initialize(glm::vec3( 0, 4.0f,  0), glm::vec3(0.6f, 4.0f, 0.6f), 0.0f, glm::vec3(0, 1, 0), buildingTextures[rand() % buildingTextures.size()], buildingProgramID);
+	buildings[1].initialize(glm::vec3(6, 1.5f, -4), glm::vec3(3.0f, 1.5f, 0.4f), 100.0f, glm::vec3(0, 1, 0), buildingTextures[rand() % buildingTextures.size()], buildingProgramID);
+	buildings[2].initialize(glm::vec3(-5, 0.3f,  3), glm::vec3(2.0f, 0.3f, 1.5f), 0.0f, glm::vec3(0, 1, 0), buildingTextures[rand() % buildingTextures.size()], buildingProgramID);
 
 	// Camera setup
     glm::mat4 viewMatrix, projectionMatrix;
@@ -910,6 +1150,9 @@ int main(void)
 		sky.render(projectionMatrix, viewMatrix, eye_center);
 		glm::mat4 vp = projectionMatrix * viewMatrix;
 		sand.render(vp);
+		for (Building &building : buildings) {
+			building.render(vp);
+		}
 		bot.render(vp);
 
 		// FPS tracking 
@@ -937,6 +1180,14 @@ int main(void)
 	bot.cleanup();
 	sky.cleanup();
 	sand.cleanup();
+	for (Building &building : buildings) {
+    building.cleanup();
+	}
+	glDeleteProgram(buildingProgramID);   // delete once (shared by all buildings)
+	for (GLuint tex : buildingTextures) {
+		glDeleteTextures(1, &tex);
+	}
+	
 	// Close OpenGL window and terminate GLFW
 	glfwTerminate();
 
