@@ -26,16 +26,25 @@ static int windowWidth = 1024;
 static int windowHeight = 768;
 
 static void key_callback(GLFWwindow *window, int key, int scancode, int action, int mode);
+static void cursor_callback(GLFWwindow *window, double xpos, double ypos);
 
 // Camera
 // default static glm::vec3 eye_center(0.0f, 100.0f, 400.0f);
 // default static glm::vec3 lookat(0.0f, 0.0f, 0.0f);
-static glm::vec3 eye_center(15.0f, 6.0f, 15.0f);
-static glm::vec3 lookat(0.0f, 2.0f, 0.0f);
+static glm::vec3 eye_center(15.0f, 2.0f, 15.0f);
+static glm::vec3 lookat(0.0f, 0.0f, 0.0f);
 static glm::vec3 up(0.0f, 1.0f, 0.0f);
 static float FoV = 45.0f;
 static float zNear = 0.1f;
 static float zFar = 1000.0f; 
+
+// View control
+static float viewAzimuth = -2.356f;	// left/right 
+static float viewPolar = -0.17f;	// up/down in radians 
+static float viewDistance = 6.0f;	// orbit distance 
+static float moveSpeed = 5.0f;		
+static float turnSpeed = 1.5f;		// radians
+static float mouseSensitivity = 0.003f;	// radians per pixel
 
 // Lighting  
 static glm::vec3 lightIntensity(5e6f, 5e6f, 5e6f);
@@ -44,6 +53,34 @@ static glm::vec3 lightPosition(-275.0f, 500.0f, 800.0f);
 // Animation 
 static bool playAnimation = true;
 static float playbackSpeed = 2.0f;
+
+//direction of camera view from polar and azimuth angles
+static glm::vec3 getViewDirection() {
+	return glm::vec3(cos(viewPolar) * cos(viewAzimuth), sin(viewPolar), cos(viewPolar) * sin(viewAzimuth));
+}
+
+static void updateCamera(float deltaTime) {
+	float speed = moveSpeed;
+	if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS) { //shift to run
+		speed *= 4.0f; // run speed
+	}
+	glm::vec3 forward(cos(viewAzimuth), 0.0f, sin(viewAzimuth));
+
+	if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS) {
+		eye_center += forward * speed * deltaTime; //forward
+	}
+	if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS) {
+		eye_center -= forward * speed * deltaTime; //back
+	}
+	if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS) {
+		viewAzimuth -= turnSpeed * deltaTime; //left
+	}
+	if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS) {
+		viewAzimuth += turnSpeed * deltaTime; // right
+	}
+
+	lookat = eye_center + getViewDirection(); // look one step ahead
+}
 
 static GLuint LoadTextureTileBox(const char *texture_file_path) {
     int w, h, channels;
@@ -1080,6 +1117,7 @@ int main(void)
 	// Ensure we can capture the escape key being pressed below
 	glfwSetInputMode(window, GLFW_STICKY_KEYS, GL_TRUE);
 	glfwSetKeyCallback(window, key_callback);
+	glfwSetCursorPosCallback(window, cursor_callback);
 
 	// Load OpenGL functions, gladLoadGL returns the loaded version, 0 on error.
 	int version = gladLoadGL(glfwGetProcAddress);
@@ -1146,6 +1184,7 @@ int main(void)
 		}
 
 		// Rendering
+		updateCamera(deltaTime);
 		viewMatrix = glm::lookAt(eye_center, lookat, up);
 		sky.render(projectionMatrix, viewMatrix, eye_center);
 		glm::mat4 vp = projectionMatrix * viewMatrix;
@@ -1196,25 +1235,45 @@ int main(void)
 
 static void key_callback(GLFWwindow *window, int key, int scancode, int action, int mode)
 {
-	if (key == GLFW_KEY_UP && action == GLFW_PRESS)
+	if (key == GLFW_KEY_R && action == GLFW_PRESS) // R = reset camersa
 	{
-		playbackSpeed += 1.0f;
-		if (playbackSpeed > 10.0f) 
-			playbackSpeed = 10.0f;
+		eye_center = glm::vec3(15.0f, 2.0f, 15.0f);
+		viewAzimuth = -2.356f;
+		viewPolar = -0.17f;
 	}
 
-	if (key == GLFW_KEY_DOWN && action == GLFW_PRESS)
+	if (key == GLFW_KEY_SPACE && action == GLFW_PRESS)
 	{
-		playbackSpeed -= 1.0f;
-		if (playbackSpeed < 1.0f) {
-			playbackSpeed = 1.0f;
-		}
-	}
-
-	if (key == GLFW_KEY_SPACE && action == GLFW_PRESS) {
 		playAnimation = !playAnimation;
 	}
 
 	if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
 		glfwSetWindowShouldClose(window, GL_TRUE);
+}
+
+static void cursor_callback(GLFWwindow *window, double xpos, double ypos) { //lab 3 turn camera with mouse
+	static double lastX = 0.0, lastY = 0.0; //prev pos
+	static bool dragging = false; //currently dragging mouse 
+	if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS) { //only react when button held
+		dragging = false; 
+		return;
+	}
+	if (!dragging) { //first movement
+		lastX = xpos; // current pos = last pos
+		lastY = ypos; //current pos = last pos
+		dragging = true;
+		return;
+	}
+    //how far mosue moved
+	float dx = float(xpos - lastX); //x axis
+	float dy = float(lastY - ypos);  //y axis
+	lastX = xpos;
+	lastY = ypos; //current pos = last pos
+
+	viewAzimuth += dx * mouseSensitivity; //turn camera (x)
+	viewPolar += dy * mouseSensitivity; //turn camera (y)
+
+	// stop at straight up/down
+	if (viewPolar > 1.5f) viewPolar = 1.5f;
+	if (viewPolar < -1.5f) viewPolar = -1.5f;
 }
