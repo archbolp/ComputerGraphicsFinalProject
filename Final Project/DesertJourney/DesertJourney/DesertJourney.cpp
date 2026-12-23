@@ -49,6 +49,10 @@ static float mouseSensitivity = 0.003f;	// radians per pixel
 // Lighting  
 static glm::vec3 lightIntensity(5e6f, 5e6f, 5e6f);
 static glm::vec3 lightPosition(-275.0f, 500.0f, 800.0f);
+//Sun
+static glm::vec3 sunDirection = glm::normalize(glm::vec3(-0.4f, -1.0f, -0.3f)); // direction os sunlight
+static glm::vec3 sunIntensity(8.0f, 7.6f, 7.0f);   // sun intentsity 
+static glm::vec3 ambientLight(0.25f, 0.30f, 0.40f); // light from sky and ground reflection
 
 // Animation 
 static bool playAnimation = true;
@@ -262,7 +266,12 @@ struct Sand {
 
 	GLuint vertexArrayID = 0, vertexBufferID = 0;
     GLuint textureID = 0, programID = 0;
-    GLuint mvpMatrixID = 0, textureSamplerID = 0, uvScaleID = 0;
+    GLuint mvpMatrixID = 0;
+	GLuint textureSamplerID = 0;
+	GLuint uvScaleID = 0;
+	GLuint sunDirectionID = 0;
+	GLuint sunIntensityID = 0;
+	GLuint ambientLightID = 0;
 
     void initialize(const char *texturePath) {
         glGenVertexArrays(1, &vertexArrayID);
@@ -279,6 +288,9 @@ struct Sand {
 		}
 		mvpMatrixID      = glGetUniformLocation(programID, "MVP");
         textureSamplerID = glGetUniformLocation(programID, "textureSampler");
+		sunDirectionID = glGetUniformLocation(programID, "sunDirection");
+		sunIntensityID = glGetUniformLocation(programID, "sunIntensity");
+		ambientLightID = glGetUniformLocation(programID, "ambientLight");
         uvScaleID        = glGetUniformLocation(programID, "uvScale");
         textureID = LoadTextureTileBox(texturePath);
         glBindVertexArray(0);
@@ -295,6 +307,11 @@ struct Sand {
 		 glm::mat4 mvp = cameraMatrix;   // positions are already in world space
         glUniformMatrix4fv(mvpMatrixID, 1, GL_FALSE, &mvp[0][0]);
         glUniform1f(uvScaleID, uvScale);
+
+		// Sun data
+		glUniform3fv(sunDirectionID, 1, &sunDirection[0]);
+		glUniform3fv(sunIntensityID, 1, &sunIntensity[0]);
+		glUniform3fv(ambientLightID, 1, &ambientLight[0]);
 
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, textureID);
@@ -402,17 +419,19 @@ struct Building {
 		1.0f, 1.0f,
 		1.0f, 0.0f,
 		0.0f, 0.0f,
-		// Top - we do not want texture the top
+		// Top 
+		0.0f, 1.0f,
+		1.0f, 1.0f,
+		1.0f, 0.0f,
 		0.0f, 0.0f,
-		0.0f, 0.0f,
-		0.0f, 0.0f,
-		0.0f, 0.0f,
-		// Bottom - we do not want texture the bottom
-		0.0f, 0.0f,
-		0.0f, 0.0f,
-		0.0f, 0.0f,
+		// Bottom 
+		0.0f, 1.0f,
+		1.0f, 1.0f,
+		1.0f, 0.0f,
 		0.0f, 0.0f,
 	};
+
+	GLfloat normal_buffer_data[72]; // filled in initialize
     // ---------------------------
     
 	// OpenGL buffers
@@ -420,10 +439,15 @@ struct Building {
 	GLuint vertexBufferID; 
 	GLuint indexBufferID; 
 	GLuint uvBufferID;
+	GLuint normalBufferID;
 	GLuint textureID;
 
 	// Shader variable IDs
 	GLuint mvpMatrixID;
+	GLuint normalMatrixID;
+	GLuint sunDirectionID; 
+	GLuint sunIntensityID; 
+	GLuint ambientLightID;
 	GLuint textureSamplerID;
 	GLuint programID;
 
@@ -436,17 +460,28 @@ struct Building {
 		this->textureID = textureID; //added for differnt building textures
 		this->programID = programID; //load once
 
+		for (int i = 0; i < 72; i += 12) { //getting normals for boxes
+			glm::vec3 v0(vertex_buffer_data[i],     vertex_buffer_data[i + 1], vertex_buffer_data[i + 2]);
+			glm::vec3 v1(vertex_buffer_data[i + 3], vertex_buffer_data[i + 4], vertex_buffer_data[i + 5]);
+			glm::vec3 v2(vertex_buffer_data[i + 6], vertex_buffer_data[i + 7], vertex_buffer_data[i + 8]);
+			glm::vec3 n = glm::normalize(glm::cross(v1 - v0, v2 - v0));
+			// print check to see if function works
+			//printf("Normal vertices %d, %d, %d=(%f, %f, %f)\n", i/3, (i+3)/3, (i+6)/3,n.x, n.y, n.z);
+			for (int j = 0; j < 4; j++) {
+				normal_buffer_data[i + 3 * j]     = n.x;
+				normal_buffer_data[i + 3 * j + 1] = n.y;
+				normal_buffer_data[i + 3 * j + 2] = n.z;
+			}
+		}
+
 		// Create a vertex array object
 		glGenVertexArrays(1, &vertexArrayID);
 		glBindVertexArray(vertexArrayID);
 
 		
-		for (int face = 0; face < 4; ++face) {
-
-			float repeatU = (face < 2 ? scale.x : scale.z) * 0.5f;  //makes textures loop so its not stretched
-			float repeatV = scale.y * 0.5f;
-
-			
+		for (int face = 0; face < 6; ++face) { //top and bot sized by x and z (not y)
+			float repeatU = (face < 2 || face >= 4 ? scale.x : scale.z) * 0.5f; //makes textures loop so its not stretched
+			float repeatV = (face < 4 ? scale.y : scale.z) * 0.5f;
 			for (int i = face * 4; i < face * 4 + 4; ++i) {
 				uv_buffer_data[2 * i]     *= repeatU;
 				uv_buffer_data[2 * i + 1] *= repeatV;
@@ -465,6 +500,11 @@ struct Building {
 		glBufferData(GL_ARRAY_BUFFER, sizeof(uv_buffer_data), uv_buffer_data,GL_STATIC_DRAW);
         // --------------------------------------------------------
 
+		//Vertex buffer for normals
+		glGenBuffers(1, &normalBufferID);
+		glBindBuffer(GL_ARRAY_BUFFER, normalBufferID);
+		glBufferData(GL_ARRAY_BUFFER, sizeof(normal_buffer_data), normal_buffer_data, GL_STATIC_DRAW);
+
 		// Create an index buffer object to store the index data that defines triangle faces
 		glGenBuffers(1, &indexBufferID);
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBufferID);
@@ -475,6 +515,11 @@ struct Building {
 
 		// Get a handle for our "textureSampler" uniform
 		textureSamplerID = glGetUniformLocation(programID,"textureSampler");
+
+		normalMatrixID = glGetUniformLocation(programID, "normalMatrix");
+		sunDirectionID = glGetUniformLocation(programID, "sunDirection");
+		sunIntensityID = glGetUniformLocation(programID, "sunIntensity");
+		ambientLightID = glGetUniformLocation(programID, "ambientLight");
 
         // TODO: Load a texture 
 
@@ -490,6 +535,10 @@ struct Building {
 		glEnableVertexAttribArray(0);
 		glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
 		glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, 0);
+
+		glEnableVertexAttribArray(1);
+		glBindBuffer(GL_ARRAY_BUFFER, normalBufferID);
+		glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 0, 0);
 
 		glEnableVertexAttribArray(2);
 		glBindBuffer(GL_ARRAY_BUFFER, uvBufferID);
@@ -509,6 +558,16 @@ struct Building {
 		// Set model-view-projection matrix
 		glm::mat4 mvp = cameraMatrix * modelMatrix;
 		glUniformMatrix4fv(mvpMatrixID, 1, GL_FALSE, &mvp[0][0]);
+
+		// Normal matrix 
+		// perpendicular to faces after rotation & scale
+		glm::mat3 normalMatrix = glm::transpose(glm::inverse(glm::mat3(modelMatrix)));
+		glUniformMatrix3fv(normalMatrixID, 1, GL_FALSE, &normalMatrix[0][0]);
+
+		// Sun data
+		glUniform3fv(sunDirectionID, 1, &sunDirection[0]);
+		glUniform3fv(sunIntensityID, 1, &sunIntensity[0]);
+		glUniform3fv(ambientLightID, 1, &ambientLight[0]);
 
 		// TODO: Enable UV buffer and texture sampler
 		// ------------------------------------------
@@ -537,6 +596,7 @@ struct Building {
 		glDeleteBuffers(1, &indexBufferID);
 		glDeleteVertexArrays(1, &vertexArrayID);
 		glDeleteBuffers(1, &uvBufferID);
+		glDeleteBuffers(1, &normalBufferID);
 	}
 }; 
 
