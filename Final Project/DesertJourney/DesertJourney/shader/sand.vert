@@ -7,6 +7,10 @@ uniform mat4 MVP;
 uniform float uvScale;
 uniform mat4 lightSpaceMatrix;
 uniform vec2 chunkOffset;
+uniform vec2 poolCentre;
+uniform float poolRadius;
+uniform float poolLevel;
+uniform float poolShore;
 
 //Output
 out vec2 uv;
@@ -20,6 +24,9 @@ float duneHeight(float x, float z) {
 	h += 2.0 * sin(x * 0.0200 - z * 0.0467 + 1.3);
 	h += 0.8 * sin(x * 0.1000 + z * 0.0733 + 2.1);
 	h += 0.1 * sin(x * 0.60 - z * 0.40);
+	float distToPool = length(vec2(x, z) - poolCentre);  //flatten dools around oasis
+	float basin = smoothstep(poolRadius, poolRadius + poolShore, distToPool); // 0 in pool, 1 in dunes
+	h = mix(poolLevel - 1.0, h, basin); //sum of sine vals
 	return h;
 }
 

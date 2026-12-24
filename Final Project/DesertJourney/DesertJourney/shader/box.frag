@@ -57,8 +57,11 @@ void main()
 	// Phi/(4 * pi * r^2) = Constant C
 	// = L(x,.)=(P_d/pi) * (N.L) * C
 	vec3 C = sunIntensity;
-	vec3 P_d = pow(texture(textureSampler, uv).rgb, vec3(2.2)); // texture to linear(Lab 3)
+	vec4 texel = texture(textureSampler, uv);
+	if (texel.a < 0.5) discard;                    // see-through leaf pixels (RGB textures always have alpha 1)
+	vec3 P_d = pow(texel.rgb, vec3(2.2));          // texture to linear (Lab 3)
 	vec3 N = normalize(worldNormal);
+	if (!gl_FrontFacing) N = -N;
 	vec3 L = normalize(-sunDirection);         // direction towards sun
 	float cosine = max(dot(N, L), 0);          //back faces get no light 
 

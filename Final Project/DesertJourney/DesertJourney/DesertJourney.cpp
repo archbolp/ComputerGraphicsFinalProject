@@ -93,6 +93,12 @@ static float beaconDistance = 300.0f; //fixed dist
 //static glm::vec3 beaconColor(0.55f, 0.85f, 1.0f);  // glow blue
 static glm::vec3 beaconColor(0.95f, 0.97f, 1.0f); //white
  
+//Oasis
+static glm::vec2 poolCentre = glm::vec2(15.0f, 15.0f) + beaconDirection * 200.0f; // 100m from start towards beacon
+static float poolRadius = 20.0f;
+static float poolLevel = -3.0f;    // water height
+static float poolShore = 25.0f;    // width of slope
+
 //direction of camera view from polar and azimuth angles
 static glm::vec3 getViewDirection() {
 	return glm::vec3(cos(viewPolar) * cos(viewAzimuth), sin(viewPolar), cos(viewPolar) * sin(viewAzimuth));
@@ -105,8 +111,11 @@ static float duneHeight(float x, float z) {
 	h += 2.0f * sin(x * 0.0200f - z * 0.0467f + 1.3f);//large in different direction
 	h += 0.8f * sin(x * 0.1000f + z * 0.0733f + 2.1f);//med
 	h += 0.1f * sin(x * 0.60f - z * 0.40f); //small 
-	return h; //sum of sine vals
-}
+	float distToPool = glm::length(glm::vec2(x, z) - poolCentre); //flatten dools around oasis
+	float basin = glm::smoothstep(poolRadius, poolRadius + poolShore, distToPool); // 0 in pool, 1 in dunes
+	h = glm::mix(poolLevel - 1.0f, h, basin); //sum of sine vals
+	return h;
+};
 
 static void updateCamera(float deltaTime) {
 	float speed = moveSpeed;
@@ -114,7 +123,6 @@ static void updateCamera(float deltaTime) {
 		speed *= 4.0f; // run speed
 	}
 	glm::vec3 forward(cos(viewAzimuth), 0.0f, sin(viewAzimuth));
-
 	if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS) {
 		eye_center += forward * speed * deltaTime; //forward
 	}
@@ -127,7 +135,7 @@ static void updateCamera(float deltaTime) {
 	if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS) {
 		viewAzimuth += turnSpeed * deltaTime; // right
 	}
-	eye_center.y = duneHeight(eye_center.x, eye_center.z) + 1.0f; //keeps camera above dunes
+	eye_center.y = glm::max(duneHeight(eye_center.x, eye_center.z), poolLevel) + 1.0f; // above dunes and water
 	lookat = eye_center + getViewDirection(); // look one step ahead
 }
 
@@ -160,6 +168,27 @@ static GLuint LoadTextureTileBox(const char *texture_file_path) {
     }
     stbi_image_free(img);
 
+    return texture;
+}
+
+static GLuint LoadTextureAlpha(const char *texture_file_path) { // keeps transparency (leaves)
+    int w, h, channels;
+    uint8_t* img = stbi_load(texture_file_path, &w, &h, &channels, 4); 
+    GLuint texture;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    if (img) {
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, img);
+        glGenerateMipmap(GL_TEXTURE_2D);
+    } else {
+        std::cout << "Failed to load texture " << texture_file_path << std::endl;
+    }
+    stbi_image_free(img);
     return texture;
 }
 
@@ -371,6 +400,10 @@ struct Sand {
 	GLuint fogEndID;
 	GLuint dustHeightID = 0;
 	GLuint chunkOffsetID = 0; //id for where to render chunk
+	GLuint poolCentreID = 0;
+	GLuint poolRadiusID = 0;
+	GLuint poolLevelID = 0;
+	GLuint poolShoreID = 0;
 
     void initialize(const char *texturePath) {
 		//build grid 
@@ -423,6 +456,10 @@ struct Sand {
 		fogStartID = glGetUniformLocation(programID, "fogStart");
 		fogEndID = glGetUniformLocation(programID, "fogEnd");
 		dustHeightID = glGetUniformLocation(programID, "dustHeight");
+		poolCentreID = glGetUniformLocation(programID, "poolCentre");
+		poolRadiusID = glGetUniformLocation(programID, "poolRadius");
+		poolLevelID = glGetUniformLocation(programID, "poolLevel");
+		poolShoreID = glGetUniformLocation(programID, "poolShore");
         textureID = LoadTextureTileBox(texturePath);
         glBindVertexArray(0);
 	}
@@ -457,6 +494,12 @@ struct Sand {
 		glUniform1f(fogStartID, fogStart);
 		glUniform1f(fogEndID, fogEnd);
 		glUniform1f(dustHeightID, dustHeight);
+
+		//Oasis data
+		glUniform2fv(poolCentreID, 1, &poolCentre[0]);
+		glUniform1f(poolRadiusID, poolRadius);
+		glUniform1f(poolLevelID, poolLevel);
+		glUniform1f(poolShoreID, poolShore);
 
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, textureID);
@@ -856,9 +899,9 @@ struct Model { //model data
 	GLuint dustHeightID;
 	GLuint emissiveColorID;
 
+	bool useAlpha = false;//true for tree
 	//load file
-	bool load(const std::string& path, const char* texturePath, float longSide, glm::vec3 floorPos, GLuint programID, GLuint shadowProgramID) {
-		std::ifstream file(path);
+	bool load(const std::string& path, const char* texturePath, float longSide, glm::vec3 floorPos, GLuint programID, GLuint shadowProgramID, bool useAlpha = false) {	std::ifstream file(path);
 		std::vector<glm::vec3> OBJVerts;
 		std::vector<glm::vec2> OBJUvs;
 		std::vector<int> triangleVertIndices, triangleUvIndices;
@@ -911,9 +954,13 @@ struct Model { //model data
 			cMax = glm::max(cMax, OBJVerts[i]);
 		}
 		glm::vec3 size = cMax - cMin;
-		float scale = longSide/std::max(size.x,std::max(size.y, size.z)); //long side = target
-		glm::vec3 centre((cMin.x + cMax.x)/2.0f, cMin.y, (cMin.z+ cMax.z)/2.0f); //bottom centre
-		for (size_t i= 0; i < triangleVertIndices.size(); i += 3) { //buffers
+		float scale = 1.0f;// 0 longSide
+		glm::vec3 centre(0.0f);
+		if (longSide > 0.0f) {// fit to size and centre
+			scale = longSide/std::max(size.x,std::max(size.y, size.z));
+			centre = glm::vec3((cMin.x + cMax.x)/2.0f, cMin.y, (cMin.z+ cMax.z)/2.0f);
+		}
+for (size_t i= 0; i < triangleVertIndices.size(); i += 3) { //buffers
 			glm::vec3 p[3];
 			for (int j = 0; j < 3; j++) {
 				p[j] = (OBJVerts[triangleVertIndices[i+j]] - centre) * scale + floorPos;
@@ -948,6 +995,8 @@ struct Model { //model data
 		// Shared
 		this->programID = programID;
 		this->shadowProgramID = shadowProgramID;
+		this->useAlpha = useAlpha;
+		textureModel = useAlpha ? LoadTextureAlpha(texturePath) : LoadTextureTileBox(texturePath);
 
 		// Get once
 		mvpMatrixID = glGetUniformLocation(programID, "MVP");
@@ -971,21 +1020,20 @@ struct Model { //model data
 		return true;
 	}
 
-	void renderDepth(glm::mat4 lightSpaceMatrix) { //gets depth from light source
+	void renderDepth(glm::mat4 lightSpaceMatrix, glm::mat4 modelMatrix) { //gets depth from light source
 		glUseProgram(shadowProgramID);  //depth only shader
 		glBindVertexArray(vertexArrayID);
 		glEnableVertexAttribArray(0);
 		glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
 		glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, 0);
-		glm::mat4 model = glm::mat4(1.0f);//for vert
 		glUniformMatrix4fv(depthLightSpaceMatrixID, 1, GL_FALSE, &lightSpaceMatrix[0][0]);//proj matrix
-		glUniformMatrix4fv(depthModelMatrixID, 1, GL_FALSE, &model[0][0]);
+		glUniformMatrix4fv(depthModelMatrixID, 1, GL_FALSE, &modelMatrix[0][0]);
 		glDrawArrays(GL_TRIANGLES, 0, vertexCount);
 		glDisableVertexAttribArray(0);
 		glBindVertexArray(0);
 	}
 
-	void render(glm::mat4 cameraMatrix, glm::mat4 lightSpaceMatrix) {
+	void render(glm::mat4 cameraMatrix, glm::mat4 lightSpaceMatrix, glm::mat4 modelMatrix) {
 		glUseProgram(programID);
 		glBindVertexArray(vertexArrayID);
 
@@ -1000,12 +1048,12 @@ struct Model { //model data
 		glEnableVertexAttribArray(2); //uvs
 		glBindBuffer(GL_ARRAY_BUFFER, uvBufferID);
 		glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 0, 0);
-		glm::mat4 model = glm::mat4(1.0f);
-		glm::mat3 normalMatrix = glm::mat3(1.0f);
-		glUniformMatrix4fv(mvpMatrixID, 1, GL_FALSE, &cameraMatrix[0][0]);
-		glUniformMatrix4fv(modelMatrixID, 1, GL_FALSE, &model[0][0]);
+		glm::mat4 mvp = cameraMatrix * modelMatrix;
+		glm::mat3 normalMatrix = glm::transpose(glm::inverse(glm::mat3(modelMatrix))); // same as building
+		glUniformMatrix4fv(mvpMatrixID, 1, GL_FALSE, &mvp[0][0]);
+		glUniformMatrix4fv(modelMatrixID, 1, GL_FALSE, &modelMatrix[0][0]);
 		glUniformMatrix3fv(normalMatrixID, 1, GL_FALSE, &normalMatrix[0][0]);
-
+	
 		//Sun data
 		glUniform3fv(sunDirectionID, 1, &sunDirection[0]);
 		glUniform3fv(sunIntensityID, 1, &sunIntensity[0]);
@@ -1029,8 +1077,10 @@ struct Model { //model data
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, textureModel);
 		glUniform1i(textureSamplerID, 0);
-
+		
+		if (useAlpha) glDisable(GL_CULL_FACE);
 		glDrawArrays(GL_TRIANGLES, 0, vertexCount);
+		if (useAlpha) glEnable(GL_CULL_FACE);
 
 		glDisableVertexAttribArray(0);
 		glDisableVertexAttribArray(1);
@@ -1046,6 +1096,94 @@ struct Model { //model data
 		glDeleteVertexArrays(1, &vertexArrayID);
 	}
 };
+
+struct ModelInstance { 
+	glm::vec3 position;
+	float rotationAngle;
+	float scale;
+
+	glm::mat4 getModelMatrix() {
+		glm::mat4 modelMatrix = glm::mat4(1.0f);
+		modelMatrix = glm::translate(modelMatrix, position);
+		modelMatrix = glm::rotate(modelMatrix, glm::radians(rotationAngle), glm::vec3(0, 1, 0));
+		modelMatrix = glm::scale(modelMatrix, glm::vec3(scale));
+		return modelMatrix;
+	}
+};
+
+struct Pool { 
+	static const int segments = 48; //smooth
+	std::vector<GLfloat> vertex_buffer_data;
+	GLuint vertexArrayID = 0;
+	GLuint vertexBufferID = 0;
+	GLuint programID = 0;
+	GLuint mvpMatrixID;
+	GLuint cameraPositionID;
+	GLuint skyColorID;
+	GLuint fogColorID;
+	GLuint fogStartID;
+	GLuint fogEndID;
+	GLuint dustHeightID;
+
+	void initialize() {
+		float r = poolRadius + poolShore * 0.5f;
+		glm::vec3 centre(poolCentre.x, poolLevel, poolCentre.y);
+		for (int i = 0; i < segments; i++) { 
+			float a0 = 2.0f * M_PI * i / segments;
+			float a1 = 2.0f * M_PI * (i + 1) / segments;
+			glm::vec3 p0 = centre + glm::vec3(cos(a0) * r, 0.0f, sin(a0) * r);
+			glm::vec3 p1 = centre + glm::vec3(cos(a1) * r, 0.0f, sin(a1) * r);
+			glm::vec3 tri[3] = {centre, p1, p0};
+			for (int k = 0; k < 3; k++) {
+				vertex_buffer_data.push_back(tri[k].x);
+				vertex_buffer_data.push_back(tri[k].y);
+				vertex_buffer_data.push_back(tri[k].z);
+			}
+		}
+		glGenVertexArrays(1, &vertexArrayID);
+		glBindVertexArray(vertexArrayID);
+		glGenBuffers(1, &vertexBufferID);
+		glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
+		glBufferData(GL_ARRAY_BUFFER, vertex_buffer_data.size() * sizeof(GLfloat), vertex_buffer_data.data(), GL_STATIC_DRAW);
+		programID = LoadShadersFromFile("../DesertJourney/shader/water.vert", "../DesertJourney/shader/water.frag");
+		if (programID == 0) {
+			std::cerr << "Failed to load water shaders." << std::endl;
+		}
+		mvpMatrixID = glGetUniformLocation(programID, "MVP");
+		cameraPositionID = glGetUniformLocation(programID, "cameraPosition");
+		skyColorID = glGetUniformLocation(programID, "skyColor");
+		fogColorID = glGetUniformLocation(programID, "fogColor");
+		fogStartID = glGetUniformLocation(programID, "fogStart");
+		fogEndID = glGetUniformLocation(programID, "fogEnd");
+		dustHeightID = glGetUniformLocation(programID, "dustHeight");
+		glBindVertexArray(0);
+	}
+
+	void render(glm::mat4 cameraMatrix) {
+		glUseProgram(programID);
+		glBindVertexArray(vertexArrayID);
+		glEnableVertexAttribArray(0);
+		glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
+		glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, 0);
+		glUniformMatrix4fv(mvpMatrixID, 1, GL_FALSE, &cameraMatrix[0][0]);
+		glUniform3fv(cameraPositionID, 1, &eye_center[0]);
+		glUniform3fv(skyColorID, 1, &skyColor[0]);
+		glUniform3fv(fogColorID, 1, &fogColor[0]);
+		glUniform1f(fogStartID, fogStart);
+		glUniform1f(fogEndID, fogEnd);
+		glUniform1f(dustHeightID, dustHeight);
+		glDrawArrays(GL_TRIANGLES, 0, segments * 3);
+		glDisableVertexAttribArray(0);
+		glBindVertexArray(0);
+	}
+
+	void cleanup() {
+		glDeleteBuffers(1, &vertexBufferID);
+		glDeleteVertexArrays(1, &vertexArrayID);
+		glDeleteProgram(programID);
+	}
+};
+
 //seed for the chunks
 static unsigned int chunkHash(int chunkX, int chunkZ) {
 	return ((unsigned int)chunkX * 73856093u) ^ ((unsigned int)chunkZ * 19349663u);
@@ -1066,9 +1204,9 @@ static void generateChunk(int chunkX, int chunkZ, float chunkSize, std::vector<B
 	rand();
 	int count = rand() % 4; // 0 to 3 buildigns in chunk
 	for (int i = 0; i < count; i++) {
-		ruins.emplace_back();
 		float x = chunkX * chunkSize + (rand() % (int)chunkSize); //positioning
 		float z = chunkZ * chunkSize + (rand() % (int)chunkSize);
+		if (glm::length(glm::vec2(x, z) - poolCentre) < poolRadius + poolShore) continue; //keep oasis clear
 		int type = rand() % 5;
 
 		if (type == 4) { //arch
@@ -1734,9 +1872,46 @@ int main(void)
 
 	Model m;
 	m.load("../DesertJourney/assets/model/rock/namaqualand_boulder_03_4k.obj", "../DesertJourney/assets/model/rock/namaqualand_boulder_03_diff_4k.jpg", 2.0f, glm::vec3(4.0f, duneHeight(4.0f, 6.0f) - 0.2f, 6.0f), buildingProgramID, shadowProgramID);
+	// tree: trunk and leaves are separate files/textures, loaded in the file's own coordinates so they line up
+	Model treeTrunk, treeLeaves;
+	treeTrunk.load("../DesertJourney/assets/model/Tree01/Trunk/quiver_tree_01_4k.obj", "../DesertJourney/assets/model/Tree01/Trunk/quiver_tree_01_trunk_diff_4k.png", 0.0f, glm::vec3(0.0f), buildingProgramID, shadowProgramID);
+	treeLeaves.load("../DesertJourney/assets/model/Tree01/Leaves/quiver_tree_leaves_01_4k.obj", "../DesertJourney/assets/model/Tree01/Leaves/quiver_tree_01_leaf_diff_4k.png", 0.0f, glm::vec3(0.0f), buildingProgramID, shadowProgramID, true);
+
+	Model tree2;
+	tree2.load("../DesertJourney/assets/model/Tree02/quiver_tree_02_4k.obj", "../DesertJourney/assets/model/Tree02/quiver_tree_02_diff_4k.jpg", 6.0f, glm::vec3(0.0f), buildingProgramID, shadowProgramID, true);
+	std::vector<ModelInstance> trees;
+	float treeScale = 3.0f;
+	int treeCount = 3;
+	for (int i = 0; i < treeCount; i++) { // trees around oasis
+		float angle = 2.0f * M_PI * (i + 0.5f)/treeCount + (rand() % 100)/100.0f * 0.4f;
+		float dist = poolRadius + 12.0f + (rand() % 100)/100.0f * 8.0f; // 32-40m from centre (shore)
+		float x = poolCentre.x + cos(angle) * dist;
+		float z = poolCentre.y + sin(angle) * dist;
+		ModelInstance t;
+		t.scale = treeScale * (0.8f + (rand() % 100)/100.0f * 0.4f); // variety
+		t.rotationAngle = (float)(rand() % 360);
+		t.position = glm::vec3(x, duneHeight(x, z) - 0.1f, z);
+		trees.push_back(t);
+	}
+	std::vector<ModelInstance> trees2;
+	int tree2Count = 3;
+	for (int i = 0; i < tree2Count; i++) { //tree2
+
+		float angle = 2.0f * M_PI * i / tree2Count + (rand() % 100)/100.0f * 0.4f; // offset from Tree1
+		float dist = poolRadius + 12.0f + (rand() % 100)/100.0f * 8.0f;
+		float x = poolCentre.x + cos(angle) * dist;
+		float z = poolCentre.y + sin(angle) * dist;
+		ModelInstance t;
+		t.scale = 0.8f + (rand() % 100)/100.0f * 0.4f; // variety
+		t.rotationAngle = (float)(rand() % 360);
+		t.position = glm::vec3(x, duneHeight(x, z) - 0.1f, z);
+		trees2.push_back(t);
+	}
 	Building beacon;
 	beacon.initialize(glm::vec3(0.0f), glm::vec3(8.0f, 100.0f, 8.0f), 0.0f, glm::vec3(0, 1, 0), buildingTextures[0], buildingProgramID, shadowProgramID);
 	beacon.emissiveColor = beaconColor;
+	Pool pool; 
+	pool.initialize();
 	// Camera setup
     glm::mat4 viewMatrix, projectionMatrix;
 	projectionMatrix = glm::perspective(glm::radians(FoV), (float)windowWidth / windowHeight, zNear, zFar);
@@ -1796,7 +1971,13 @@ int main(void)
 				ruin.renderDepth(lightSpaceMatrix);
 			}
 		}
-		m.renderDepth(lightSpaceMatrix);
+		m.renderDepth(lightSpaceMatrix, glm::mat4(1.0f)); 
+		for (ModelInstance &t : trees) {
+			treeTrunk.renderDepth(lightSpaceMatrix, t.getModelMatrix()); 
+		}
+		for (ModelInstance &t : trees2) {
+			tree2.renderDepth(lightSpaceMatrix, t.getModelMatrix());
+		}
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 		//reset back to notrmal rendering
 		int screenWidth, screenHeight; 
@@ -1815,6 +1996,7 @@ int main(void)
 				sand.render(vp, lightSpaceMatrix, chunkOrigin); //draw chunks around camera (3)
 			}
 		}
+		pool.render(vp);
 		for (auto &chunk : chunkCache) { //renders all ruins
 			if (chunkBehindCamera(chunk.first.first, chunk.first.second, sand.chunkSize)) continue; //skip
 			for (Building &ruin : chunk.second) {
@@ -1822,7 +2004,14 @@ int main(void)
 			}
 		}
 		beacon.render(vp, lightSpaceMatrix);
-		m.render(vp, lightSpaceMatrix);
+		m.render(vp, lightSpaceMatrix, glm::mat4(1.0f)); // boulder already placed in load
+		for (ModelInstance &t : trees) {
+			treeTrunk.render(vp, lightSpaceMatrix, t.getModelMatrix());
+			treeLeaves.render(vp, lightSpaceMatrix, t.getModelMatrix());
+		}
+		for (ModelInstance &t : trees2) {
+			tree2.render(vp, lightSpaceMatrix, t.getModelMatrix());
+		}
 		bot.render(vp);
 
 		if (saveDepth) {
@@ -1857,6 +2046,7 @@ int main(void)
 	bot.cleanup();
 	sky.cleanup();
 	sand.cleanup();
+	pool.cleanup();
 	for (auto &chunk : chunkCache) {
 		for (Building &ruin : chunk.second) {
 			ruin.cleanup();
@@ -1864,6 +2054,9 @@ int main(void)
 	}
 	beacon.cleanup();
 	m.cleanup();
+	treeTrunk.cleanup();
+	treeLeaves.cleanup();
+	tree2.cleanup();
 	glDeleteProgram(buildingProgramID);   // delete once (shared by all)
 	glDeleteProgram(shadowProgramID);
 	for (GLuint tex : buildingTextures) {
