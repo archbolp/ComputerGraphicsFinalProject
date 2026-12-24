@@ -1,6 +1,7 @@
 #version 330 core
 
 in vec2 uv;
+in vec3 worldNormal;
 in vec4 fragPosLightSpace;
 
 uniform sampler2D textureSampler;
@@ -43,7 +44,7 @@ void main()
     //  L(x,.)=(P_d/pi) * (N.L) * Phi/(4 * pi * r^2) -- Lab 3's Lambertian model
 	vec3 C = sunIntensity;
     vec3 P_d = pow(texture(textureSampler, uv).rgb, vec3(2.2));
-	vec3 N = vec3(0.0, 1.0, 0.0);// flat so straight up
+	vec3 N = normalize(worldNormal); //no longer flat
 	vec3 L = normalize(-sunDirection);
 	float cosine = max(dot(N, L), 0);
 	vec3 rad = (P_d/pi) * cosine * C;

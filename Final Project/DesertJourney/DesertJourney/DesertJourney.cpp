@@ -73,9 +73,22 @@ static bool saveDepth = false;
 static bool playAnimation = true;
 static float playbackSpeed = 2.0f;
 
+//Sand
+static int chunkRadius = 3; //number of chunks eahc side of camera + current
+
 //direction of camera view from polar and azimuth angles
 static glm::vec3 getViewDirection() {
 	return glm::vec3(cos(viewPolar) * cos(viewAzimuth), sin(viewPolar), cos(viewPolar) * sin(viewAzimuth));
+}
+
+//dune height for terrain gen
+static float duneHeight(float x, float z) {
+	float h = 0.0f;
+	h += 4.0f * sin(x * 0.0333f + z * 0.0133f);//large
+	h += 2.0f * sin(x * 0.0200f - z * 0.0467f + 1.3f);//large in different direction
+	h += 0.8f * sin(x * 0.1000f + z * 0.0733f + 2.1f);//med
+	h += 0.1f * sin(x * 0.60f - z * 0.40f); //small 
+	return h; //sum of sine vals
 }
 
 static void updateCamera(float deltaTime) {
@@ -97,7 +110,7 @@ static void updateCamera(float deltaTime) {
 	if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS) {
 		viewAzimuth += turnSpeed * deltaTime; // right
 	}
-
+	eye_center.y = duneHeight(eye_center.x, eye_center.z) + 1.0f; //keeps camera above dunes
 	lookat = eye_center + getViewDirection(); // look one step ahead
 }
 
@@ -306,20 +319,20 @@ void Sky::cleanup() {
 }
 
 struct Sand {
-	GLfloat vertex_buffer_data[18] = {   // two triangles y = 0 for ground plane (temp)
-        -500.0f, 0.0f, -500.0f,
-         500.0f, 0.0f,  500.0f,
-         500.0f, 0.0f, -500.0f,
 
-        -500.0f, 0.0f, -500.0f,
-        -500.0f, 0.0f,  500.0f,
-         500.0f, 0.0f,  500.0f
-    };
+	static const int gridSize = 64;     // quads per side
+	float chunkSize = 64.0f;            // m per side
+	std::vector<GLfloat> vertex_buffer_data;   // flat, height from sand.vert
+	std::vector<GLuint> index_buffer_data;
+
 
     float uvScale = 0.25; //texture repeats every 4 
 
-	GLuint vertexArrayID = 0, vertexBufferID = 0;
-    GLuint textureID = 0, programID = 0;
+	GLuint vertexArrayID = 0;
+	GLuint vertexBufferID = 0;
+	GLuint indexBufferID = 0;
+    GLuint textureID = 0;
+	GLuint programID = 0;
     GLuint mvpMatrixID = 0;
 	GLuint textureSamplerID = 0;
 	GLuint uvScaleID = 0;
@@ -328,33 +341,59 @@ struct Sand {
 	GLuint ambientLightID = 0;
 	GLuint lightSpaceMatrixID = 0;
 	GLuint shadowMapID = 0;
+	GLuint chunkOffsetID = 0; //id for where to render chunk
 
     void initialize(const char *texturePath) {
+		//build grid 
+		float step = chunkSize / gridSize;
+		for (int j = 0; j <= gridSize; j++) {
+			for (int i = 0; i <= gridSize; i++) {
+				vertex_buffer_data.push_back(i * step); // x
+				vertex_buffer_data.push_back(0.0f);     // y (shader)
+				vertex_buffer_data.push_back(j * step); // z
+				}
+			}
+			// 2 triangles per grid
+			for (int j = 0; j < gridSize; j++) {
+				for (int i = 0; i < gridSize; i++) {
+					GLuint v00 = j * (gridSize + 1) + i;//this
+					GLuint v10 = v00 + 1; 
+					GLuint v01 = v00 + (gridSize + 1);
+					GLuint v11 = v01 + 1;// diagonal
+					index_buffer_data.push_back(v00); index_buffer_data.push_back(v01); index_buffer_data.push_back(v10);
+					index_buffer_data.push_back(v10); index_buffer_data.push_back(v01); index_buffer_data.push_back(v11);
+				}
+			}
         glGenVertexArrays(1, &vertexArrayID);
         glBindVertexArray(vertexArrayID);
 
         glGenBuffers(1, &vertexBufferID);
-        glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
-        glBufferData(GL_ARRAY_BUFFER, sizeof(vertex_buffer_data), vertex_buffer_data, GL_STATIC_DRAW);
+		glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
+		glBufferData(GL_ARRAY_BUFFER, vertex_buffer_data.size() * sizeof(GLfloat), vertex_buffer_data.data(), GL_STATIC_DRAW);
 
+		glGenBuffers(1, &indexBufferID);
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBufferID);
+		glBufferData(GL_ELEMENT_ARRAY_BUFFER, index_buffer_data.size() * sizeof(GLuint), index_buffer_data.data(), GL_STATIC_DRAW);
+		
 		programID = LoadShadersFromFile("../DesertJourney/shader/sand.vert", "../DesertJourney/shader/sand.frag");
         if (programID == 0)
 		{
 			std::cerr << "Failed to load shaders." << std::endl;
 		}
-		mvpMatrixID      = glGetUniformLocation(programID, "MVP");
+		mvpMatrixID = glGetUniformLocation(programID, "MVP");
         textureSamplerID = glGetUniformLocation(programID, "textureSampler");
 		sunDirectionID = glGetUniformLocation(programID, "sunDirection");
 		sunIntensityID = glGetUniformLocation(programID, "sunIntensity");
 		ambientLightID = glGetUniformLocation(programID, "ambientLight");
         lightSpaceMatrixID = glGetUniformLocation(programID, "lightSpaceMatrix");
 	    shadowMapID = glGetUniformLocation(programID, "shadowMap");
-		uvScaleID        = glGetUniformLocation(programID, "uvScale");
+		uvScaleID = glGetUniformLocation(programID, "uvScale");
+		chunkOffsetID = glGetUniformLocation(programID, "chunkOffset"); //id for where to render chunk
         textureID = LoadTextureTileBox(texturePath);
         glBindVertexArray(0);
 	}
 
-	void render(glm::mat4 cameraMatrix, glm::mat4 lightSpaceMatrix) {
+	void render(glm::mat4 cameraMatrix, glm::mat4 lightSpaceMatrix, glm::vec2 chunkOrigin) {
 		glBindVertexArray(vertexArrayID); 
 		glUseProgram(programID);
 
@@ -365,6 +404,7 @@ struct Sand {
 		 glm::mat4 mvp = cameraMatrix;   // positions are already in world space
         glUniformMatrix4fv(mvpMatrixID, 1, GL_FALSE, &mvp[0][0]);
         glUniform1f(uvScaleID, uvScale);
+		glUniform2fv(chunkOffsetID, 1, &chunkOrigin[0]);//wheer to render chunk
 
 		// Sun data
 		glUniform3fv(sunDirectionID, 1, &sunDirection[0]);
@@ -381,7 +421,8 @@ struct Sand {
         glBindTexture(GL_TEXTURE_2D, textureID);
         glUniform1i(textureSamplerID, 0);
 
-        glDrawArrays(GL_TRIANGLES, 0, 6);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBufferID);  
+		glDrawElements(GL_TRIANGLES, (GLsizei)index_buffer_data.size(), GL_UNSIGNED_INT, (void*)0); //draw sand chunk
 
         glDisableVertexAttribArray(0);
         glBindVertexArray(0);
@@ -391,6 +432,7 @@ struct Sand {
         glDeleteBuffers(1, &vertexBufferID);
         glDeleteVertexArrays(1, &vertexArrayID);   
 		glDeleteTextures(1, &textureID);
+		glDeleteBuffers(1, &indexBufferID);
         glDeleteProgram(programID);
     }
 };
@@ -523,6 +565,7 @@ struct Building {
 
 	void initialize(glm::vec3 position, glm::vec3 scale, float rotationAngle, glm::vec3 rotationAxis, GLuint textureID, GLuint programID, GLuint shadowProgramID) {	// Define scale of the building geometry
 		this->position = position;
+		this->position.y += duneHeight(position.x, position.z);//on top of dune (variable y)
 		this->scale = scale;
 		this->rotationAngle = rotationAngle;
 		this->rotationAxis = rotationAxis;
@@ -1532,7 +1575,7 @@ int main(void)
 	buildings[2].initialize(glm::vec3(-5, 0.3f,  3), glm::vec3(2.0f, 0.3f, 1.5f), 0.0f, glm::vec3(0, 1, 0), buildingTextures[rand() % buildingTextures.size()], buildingProgramID, shadowProgramID);
 
 	Model m;
-	m.load("../DesertJourney/assets/model/rock/namaqualand_boulder_03_4k.obj", "../DesertJourney/assets/model/rock/namaqualand_boulder_03_diff_4k.jpg", 2.0f, glm::vec3(4.0f, 0.0f, 6.0f), buildingProgramID, shadowProgramID);
+	m.load("../DesertJourney/assets/model/rock/namaqualand_boulder_03_4k.obj", "../DesertJourney/assets/model/rock/namaqualand_boulder_03_diff_4k.jpg", 2.0f, glm::vec3(4.0f, duneHeight(4.0f, 6.0f) - 0.2f, 6.0f), buildingProgramID, shadowProgramID);
 	// Camera setup
     glm::mat4 viewMatrix, projectionMatrix;
 	projectionMatrix = glm::perspective(glm::radians(FoV), (float)windowWidth / windowHeight, zNear, zFar);
@@ -1578,7 +1621,14 @@ int main(void)
 		viewMatrix = glm::lookAt(eye_center, lookat, up);
 		sky.render(projectionMatrix, viewMatrix, eye_center);
 		glm::mat4 vp = projectionMatrix * viewMatrix;
-		sand.render(vp, lightSpaceMatrix);
+		int chunkX = (int)floor(eye_center.x/sand.chunkSize);   // current chunk
+		int chunkZ = (int)floor(eye_center.z/sand.chunkSize);
+		for (int dz = -chunkRadius; dz <= chunkRadius; dz++) {
+			for (int dx = -chunkRadius; dx <= chunkRadius; dx++) {
+				glm::vec2 chunkOrigin((chunkX + dx) * sand.chunkSize, (chunkZ + dz) * sand.chunkSize);
+				sand.render(vp, lightSpaceMatrix, chunkOrigin); //draw chunks around camera (3)
+			}
+		}
 		for (Building &building : buildings) {
 			building.render(vp, lightSpaceMatrix);
 		}
