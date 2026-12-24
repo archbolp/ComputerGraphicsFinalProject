@@ -15,6 +15,7 @@ uniform mat4 lightSpaceMatrix;
 // TODO: To add UV to this vertex shader 
 out vec2 uv;
 out vec3 worldNormal;
+out vec3 worldPosition;
 out vec4 fragPosLightSpace;
 
 void main() {
@@ -23,5 +24,6 @@ void main() {
     // TODO: Pass UV to the fragment shader  
     uv = vertexUV; 
     worldNormal = normalMatrix * vertexNormal;
+    worldPosition = vec3(model * vec4(vertexPosition, 1));
 	fragPosLightSpace = lightSpaceMatrix * model * vec4(vertexPosition, 1);
 }

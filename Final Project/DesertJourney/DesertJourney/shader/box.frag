@@ -3,13 +3,21 @@
 // TODO: To add UV input to this fragment shader 
 in vec2 uv;
 in vec3 worldNormal;
+in vec3 worldPosition;
 in vec4 fragPosLightSpace;
 
 // TODO: To add the texture sampler
 uniform vec3 sunDirection;   //direction of light 
 uniform vec3 sunIntensity;   //Constant C
 uniform vec3 ambientLight;   //sky light  (ambient)
+uniform vec3 cameraPosition;
+uniform vec3 fogColor;
+uniform float dustHeight;
+uniform float fogStart;
+uniform float fogEnd;
+uniform vec3 emissiveColor;
 uniform sampler2D textureSampler;
+uniform vec3 skyColor;
 
 
 //shadows
@@ -62,5 +70,15 @@ void main()
 	vec3 tone_mapping = rad/(1 + rad);
 	float gamma =2.2;
 	finalColor = pow(tone_mapping, vec3(1/gamma));
-}
+	//sandstorm
+    float dist = length(worldPosition - cameraPosition);
+    float distanceAmount = smoothstep(fogStart, fogEnd, dist);// more = further
+    float heightAmount = exp(-max(worldPosition.y - dustHeight, 0.0) * 0.15); // less above dustheight
+    float dustAmount = distanceAmount * mix(1.0, heightAmount, 1.0 - distanceAmount); //full at edge
+    finalColor = mix(finalColor, fogColor, dustAmount);
+	if (emissiveColor != vec3(0.0)) {
+		float beamHeight = clamp((worldPosition.y - cameraPosition.y)/160.0, 0.0, 1.0); // 0 at eye level, 1 at top
+		finalColor = mix(emissiveColor, skyColor, 0.8 * beamHeight);//more haze at top 
+		}
+	}
  

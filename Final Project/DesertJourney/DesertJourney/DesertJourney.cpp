@@ -80,6 +80,19 @@ static float playbackSpeed = 2.0f;
 static int chunkRadius = 3; //number of chunks eahc side of camera + current
 static float ruinScale = 1.75f;
 
+//Sand storm
+static glm::vec3 fogColor(0.69f, 0.63f, 0.52f);
+static float fogStart = 80.0f; //start
+static float fogEnd = 185.0f; //end
+static float dustHeight = 4.0f;
+static glm::vec3 skyColor(0.62f, 0.78f, 0.92f);
+
+//landmark
+static glm::vec2 beaconDirection = glm::normalize(glm::vec2(1.0f, -1.0f)); // fixed
+static float beaconDistance = 300.0f; //fixed dist
+//static glm::vec3 beaconColor(0.55f, 0.85f, 1.0f);  // glow blue
+static glm::vec3 beaconColor(0.95f, 0.97f, 1.0f); //white
+ 
 //direction of camera view from polar and azimuth angles
 static glm::vec3 getViewDirection() {
 	return glm::vec3(cos(viewPolar) * cos(viewAzimuth), sin(viewPolar), cos(viewPolar) * sin(viewAzimuth));
@@ -116,6 +129,13 @@ static void updateCamera(float deltaTime) {
 	}
 	eye_center.y = duneHeight(eye_center.x, eye_center.z) + 1.0f; //keeps camera above dunes
 	lookat = eye_center + getViewDirection(); // look one step ahead
+}
+
+static bool chunkBehindCamera(int chunkX, int chunkZ, float chunkSize) { //checks for chunks behind where camera facing
+	glm::vec2 forward(cos(viewAzimuth), sin(viewAzimuth));//camera facing
+	glm::vec2 centre((chunkX + 0.5f) * chunkSize, (chunkZ + 0.5f) * chunkSize);
+	glm::vec2 toChunk = centre - glm::vec2(eye_center.x, eye_center.z);
+	return glm::dot(toChunk, forward) < -chunkSize;
 }
 
 static GLuint LoadTextureTileBox(const char *texture_file_path) {
@@ -345,6 +365,11 @@ struct Sand {
 	GLuint ambientLightID = 0;
 	GLuint lightSpaceMatrixID = 0;
 	GLuint shadowMapID = 0;
+	GLuint cameraPositionID;
+	GLuint fogColorID;
+	GLuint fogStartID;
+	GLuint fogEndID;
+	GLuint dustHeightID = 0;
 	GLuint chunkOffsetID = 0; //id for where to render chunk
 
     void initialize(const char *texturePath) {
@@ -393,6 +418,11 @@ struct Sand {
 	    shadowMapID = glGetUniformLocation(programID, "shadowMap");
 		uvScaleID = glGetUniformLocation(programID, "uvScale");
 		chunkOffsetID = glGetUniformLocation(programID, "chunkOffset"); //id for where to render chunk
+		cameraPositionID = glGetUniformLocation(programID, "cameraPosition");
+		fogColorID = glGetUniformLocation(programID, "fogColor");
+		fogStartID = glGetUniformLocation(programID, "fogStart");
+		fogEndID = glGetUniformLocation(programID, "fogEnd");
+		dustHeightID = glGetUniformLocation(programID, "dustHeight");
         textureID = LoadTextureTileBox(texturePath);
         glBindVertexArray(0);
 	}
@@ -420,6 +450,13 @@ struct Sand {
 		glActiveTexture(GL_TEXTURE2);
 		glBindTexture(GL_TEXTURE_2D, shadowDepth);
 		glUniform1i(shadowMapID, 2);
+
+		//fog data
+		glUniform3fv(cameraPositionID, 1, &eye_center[0]);
+		glUniform3fv(fogColorID, 1, &fogColor[0]);
+		glUniform1f(fogStartID, fogStart);
+		glUniform1f(fogEndID, fogEnd);
+		glUniform1f(dustHeightID, dustHeight);
 
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, textureID);
@@ -567,6 +604,15 @@ struct Building {
 	GLuint lightSpaceMatrixID;
 	GLuint shadowMapID;
 
+	GLuint cameraPositionID;
+	GLuint fogColorID;
+	GLuint fogStartID;
+	GLuint fogEndID;
+	GLuint dustHeightID;
+	glm::vec3 emissiveColor = glm::vec3(0.0f); // 0 = normal else glows (beacon)
+	GLuint emissiveColorID;
+	GLuint skyColorID;
+
 	void initialize(glm::vec3 position, glm::vec3 scale, float rotationAngle, glm::vec3 rotationAxis, GLuint textureID, GLuint programID, GLuint shadowProgramID) {	// Define scale of the building geometry
 		this->position = position;
 		//floating building edges fix
@@ -651,6 +697,14 @@ struct Building {
 		modelMatrixID = glGetUniformLocation(programID, "model");
 		lightSpaceMatrixID = glGetUniformLocation(programID, "lightSpaceMatrix");
 		shadowMapID = glGetUniformLocation(programID, "shadowMap");
+
+		cameraPositionID = glGetUniformLocation(programID, "cameraPosition");
+		fogColorID = glGetUniformLocation(programID, "fogColor");
+		fogStartID = glGetUniformLocation(programID, "fogStart");
+		fogEndID = glGetUniformLocation(programID, "fogEnd");
+		dustHeightID = glGetUniformLocation(programID, "dustHeight");
+		emissiveColorID = glGetUniformLocation(programID, "emissiveColor");
+		skyColorID = glGetUniformLocation(programID, "skyColor");
         // TODO: Load a texture 
 
         // TODO: Get a handle to texture sampler 
@@ -667,18 +721,19 @@ struct Building {
 	}
 
 	void renderDepth(glm::mat4 lightSpaceMatrix) { //gets depth from lights POV
-	glUseProgram(shadowProgramID); //depth only shader
-	glBindVertexArray(vertexArrayID);
-	glEnableVertexAttribArray(0);
-	glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
-	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, 0);
-	glm::mat4 model = getModelMatrix(); //for vert 
-	glUniformMatrix4fv(depthLightSpaceMatrixID, 1, GL_FALSE, &lightSpaceMatrix[0][0]); //projection matrix
-	glUniformMatrix4fv(depthModelMatrixID, 1, GL_FALSE, &model[0][0]);
-	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBufferID);
-	glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0); //draw indices for boxes
-	glDisableVertexAttribArray(0);
-	glBindVertexArray(0);
+		glUseProgram(shadowProgramID); //depth only shader
+		glBindVertexArray(vertexArrayID);
+		glEnableVertexAttribArray(0);
+		glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
+
+		glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, 0);
+		glm::mat4 model = getModelMatrix(); //for vert 
+		glUniformMatrix4fv(depthLightSpaceMatrixID, 1, GL_FALSE, &lightSpaceMatrix[0][0]); //projection matrix
+		glUniformMatrix4fv(depthModelMatrixID, 1, GL_FALSE, &model[0][0]);
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBufferID);
+		glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0); //draw indices for boxes
+		glDisableVertexAttribArray(0);
+		glBindVertexArray(0);
 	}
 
 	void render(glm::mat4 cameraMatrix, glm::mat4 lightSpaceMatrix) {
@@ -723,6 +778,15 @@ struct Building {
 		glUniform3fv(ambientLightID, 1, &ambientLight[0]);
 
 		glUniformMatrix4fv(modelMatrixID, 1, GL_FALSE, &modelMatrix[0][0]);
+
+		//fog data
+		glUniform3fv(cameraPositionID, 1, &eye_center[0]);
+		glUniform3fv(fogColorID, 1, &fogColor[0]);
+		glUniform1f(fogStartID, fogStart);
+		glUniform1f(fogEndID, fogEnd);
+		glUniform1f(dustHeightID, dustHeight);
+		glUniform3fv(emissiveColorID, 1, &emissiveColor[0]); // 0 for normal
+		glUniform3fv(skyColorID, 1, &skyColor[0]);
 
 		//shadow data
 		glUniformMatrix4fv(lightSpaceMatrixID, 1, GL_FALSE, &lightSpaceMatrix[0][0]);
@@ -784,6 +848,13 @@ struct Model { //model data
 	GLuint shadowMapID;
 	GLuint depthLightSpaceMatrixID;
 	GLuint depthModelMatrixID;
+
+	GLuint cameraPositionID;
+	GLuint fogColorID;
+	GLuint fogStartID;
+	GLuint fogEndID;
+	GLuint dustHeightID;
+	GLuint emissiveColorID;
 
 	//load file
 	bool load(const std::string& path, const char* texturePath, float longSide, glm::vec3 floorPos, GLuint programID, GLuint shadowProgramID) {
@@ -890,7 +961,12 @@ struct Model { //model data
 		shadowMapID = glGetUniformLocation(programID, "shadowMap");
 		depthLightSpaceMatrixID = glGetUniformLocation(shadowProgramID, "lightSpaceMatrix");
 		depthModelMatrixID = glGetUniformLocation(shadowProgramID, "model");
-
+		cameraPositionID = glGetUniformLocation(programID, "cameraPosition");
+		fogColorID = glGetUniformLocation(programID, "fogColor");
+		fogStartID = glGetUniformLocation(programID, "fogStart");
+		fogEndID = glGetUniformLocation(programID, "fogEnd");
+		dustHeightID = glGetUniformLocation(programID, "dustHeight"); 
+		emissiveColorID = glGetUniformLocation(programID, "emissiveColor");
 		glBindVertexArray(0);
 		return true;
 	}
@@ -935,6 +1011,15 @@ struct Model { //model data
 		glUniform3fv(sunIntensityID, 1, &sunIntensity[0]);
 		glUniform3fv(ambientLightID, 1, &ambientLight[0]);
 
+		//fog data
+		glUniform3fv(cameraPositionID, 1, &eye_center[0]);
+		glUniform3fv(fogColorID, 1, &fogColor[0]);
+		glUniform1f(fogStartID, fogStart);
+		glUniform1f(fogEndID, fogEnd);
+		glUniform1f(dustHeightID, dustHeight);
+		glm::vec3 noGlow(0.0f);
+		glUniform3fv(emissiveColorID, 1, &noGlow[0]); //models dont glow (beacon is building)
+
 		//shadow data
 		glUniformMatrix4fv(lightSpaceMatrixID, 1, GL_FALSE, &lightSpaceMatrix[0][0]);
 		glActiveTexture(GL_TEXTURE2);
@@ -974,6 +1059,8 @@ static void generateChunk(int chunkX, int chunkZ, float chunkSize, std::vector<B
 	float wallHeights[]   = {1.0f, 1.5f, 2.0f};
 	float slabSizes[]     = {1.0f, 1.5f, 2.0f};
 	float stoneHeights[]  = {1.5f, 2.0f, 2.5f};
+	float archHeights[]   = {2.0f, 2.5f, 3.0f};
+	float archSpans[]     = {1.5f, 2.0f, 2.5f};
 
 	srand(chunkHash(chunkX, chunkZ)); //seeded per chunk
 	rand();
@@ -982,14 +1069,45 @@ static void generateChunk(int chunkX, int chunkZ, float chunkSize, std::vector<B
 		ruins.emplace_back();
 		float x = chunkX * chunkSize + (rand() % (int)chunkSize); //positioning
 		float z = chunkZ * chunkSize + (rand() % (int)chunkSize);
+		int type = rand() % 5;
+
+		if (type == 4) { //arch
+			float columnHeight = archHeights[rand() % 3] * ruinScale; 
+			float span = archSpans[rand() % 3] * ruinScale;
+			float columnWidth = 0.5f * ruinScale;
+			float lintelHeight = 0.4f * ruinScale;
+			float rotationAngle = (float)(rand() % 360);
+			GLuint randomTexture = textures[rand() % textures.size()];
+			glm::vec3 side(cos(glm::radians(rotationAngle)) * span, 0.0f, -sin(glm::radians(rotationAngle)) * span); //direction
+			float r = span + columnWidth;
+			float ground = duneHeight(x, z);
+			ground = glm::min(ground, duneHeight(x + r, z + r));
+			ground = glm::min(ground, duneHeight(x + r, z - r));
+			ground = glm::min(ground, duneHeight(x - r, z + r));
+			ground = glm::min(ground, duneHeight(x - r, z - r));
+			float baseY = ground - 0.3f;
+			// left column
+			ruins.emplace_back();
+			ruins.back().initialize(glm::vec3(x, 0.0f, z) - side, glm::vec3(columnWidth, columnHeight, columnWidth), rotationAngle, glm::vec3(0, 1, 0), randomTexture, programID, shadowProgramID);
+			ruins.back().position.y = baseY + columnHeight;
+			// right column
+			ruins.emplace_back();
+			ruins.back().initialize(glm::vec3(x, 0.0f, z) + side, glm::vec3(columnWidth, columnHeight, columnWidth), rotationAngle, glm::vec3(0, 1, 0), randomTexture, programID, shadowProgramID);
+			ruins.back().position.y = baseY + columnHeight;
+			// connector
+			ruins.emplace_back();
+			ruins.back().initialize(glm::vec3(x, 0.0f, z), glm::vec3(span + columnWidth, lintelHeight, columnWidth), rotationAngle, glm::vec3(0, 1, 0), randomTexture, programID, shadowProgramID);
+			ruins.back().position.y = baseY + 2.0f * columnHeight + lintelHeight; //top of columns
+			continue;
+		}
+		ruins.emplace_back();
 		glm::vec3 scale;
-		int type = rand() % 4; //building type
 		if (type == 0) scale = glm::vec3(0.5f, columnHeights[rand() % 4], 0.5f); //col
 		else if (type == 1) scale = glm::vec3(wallLengths[rand() % 3], wallHeights[rand() % 3], 0.35f); //wall
 		else if (type == 2) scale = glm::vec3(slabSizes[rand() % 3], 0.6f, slabSizes[rand() % 3]);//slab
 		else scale = glm::vec3(0.6f, stoneHeights[rand() % 3], 0.35f); //stone
 		scale *= ruinScale; //bigger/smaller (1.75)
-		float rotationAngle = (float)(rand() % 360);                // random turn (Lab 1 angle + axis)
+		float rotationAngle = (float)(rand() % 360); // random turn
 		GLuint randomTexture = textures[rand() % textures.size()]; // random texture (Lab 2)
 		ruins.back().initialize(glm::vec3(x, scale.y, z), scale, rotationAngle, glm::vec3(0, 1, 0), randomTexture, programID, shadowProgramID);
 	}
@@ -1616,6 +1734,9 @@ int main(void)
 
 	Model m;
 	m.load("../DesertJourney/assets/model/rock/namaqualand_boulder_03_4k.obj", "../DesertJourney/assets/model/rock/namaqualand_boulder_03_diff_4k.jpg", 2.0f, glm::vec3(4.0f, duneHeight(4.0f, 6.0f) - 0.2f, 6.0f), buildingProgramID, shadowProgramID);
+	Building beacon;
+	beacon.initialize(glm::vec3(0.0f), glm::vec3(8.0f, 100.0f, 8.0f), 0.0f, glm::vec3(0, 1, 0), buildingTextures[0], buildingProgramID, shadowProgramID);
+	beacon.emissiveColor = beaconColor;
 	// Camera setup
     glm::mat4 viewMatrix, projectionMatrix;
 	projectionMatrix = glm::perspective(glm::radians(FoV), (float)windowWidth / windowHeight, zNear, zFar);
@@ -1662,6 +1783,7 @@ int main(void)
 				++it;
 			}
 		}
+		beacon.position = glm::vec3(eye_center.x + beaconDirection.x * beaconDistance, eye_center.y + 60.0f, eye_center.z + beaconDirection.y * beaconDistance);//fixed dist in fixed direction
 		glm::vec3 sunPosition = eye_center - sunDirection * 50.0f; //sun pos = same direction of the sun in the sky (sun always above camera)
 		glm::mat4 lightView = glm::lookAt(sunPosition, sunPosition + sunDirection, lightUp); //looks in direction light travels
 		glm::mat4 lightProjection = glm::ortho(-shadowSize, shadowSize, -shadowSize, shadowSize, depthNear, depthFar); //ortho for sun liht (parallel sides)
@@ -1688,15 +1810,18 @@ int main(void)
 		int chunkZ = (int)floor(eye_center.z/sand.chunkSize);
 		for (int dz = -chunkRadius; dz <= chunkRadius; dz++) {
 			for (int dx = -chunkRadius; dx <= chunkRadius; dx++) {
+				if (chunkBehindCamera(chunkX + dx, chunkZ + dz, sand.chunkSize)) continue;//skip
 				glm::vec2 chunkOrigin((chunkX + dx) * sand.chunkSize, (chunkZ + dz) * sand.chunkSize);
 				sand.render(vp, lightSpaceMatrix, chunkOrigin); //draw chunks around camera (3)
 			}
 		}
 		for (auto &chunk : chunkCache) { //renders all ruins
+			if (chunkBehindCamera(chunk.first.first, chunk.first.second, sand.chunkSize)) continue; //skip
 			for (Building &ruin : chunk.second) {
 				ruin.render(vp, lightSpaceMatrix);
 			}
 		}
+		beacon.render(vp, lightSpaceMatrix);
 		m.render(vp, lightSpaceMatrix);
 		bot.render(vp);
 
@@ -1737,6 +1862,7 @@ int main(void)
 			ruin.cleanup();
 		}
 	}
+	beacon.cleanup();
 	m.cleanup();
 	glDeleteProgram(buildingProgramID);   // delete once (shared by all)
 	glDeleteProgram(shadowProgramID);

@@ -11,6 +11,7 @@ uniform vec2 chunkOffset;
 //Output
 out vec2 uv;
 out vec3 worldNormal;
+out vec3 worldPosition;
 out vec4 fragPosLightSpace;
 
 float duneHeight(float x, float z) {
@@ -36,5 +37,6 @@ void main()
 	gl_Position = MVP * vec4(worldPos, 1.0);
 	uv = worldPos.xz * uvScale;
 	worldNormal = duneNormal(worldPos.x, worldPos.z);
+	worldPosition = worldPos;
 	fragPosLightSpace = lightSpaceMatrix * vec4(worldPos, 1);
 }

@@ -2,12 +2,18 @@
 
 in vec2 uv;
 in vec3 worldNormal;
+in vec3 worldPosition;
 in vec4 fragPosLightSpace;
 
 uniform sampler2D textureSampler;
 uniform vec3 sunDirection;
 uniform vec3 sunIntensity;
 uniform vec3 ambientLight;
+uniform vec3 cameraPosition;
+uniform vec3 fogColor;
+uniform float dustHeight;
+uniform float fogStart;
+uniform float fogEnd;
 
 //shadows 
 uniform sampler2D shadowMap;
@@ -53,4 +59,10 @@ void main()
 	
 	vec3 tone_mapping = rad/(1 + rad);
 	finalColor = pow(tone_mapping, vec3(1/2.2)); //gamma correction
+    //sandstorm
+    float dist = length(worldPosition - cameraPosition);
+    float distanceAmount = smoothstep(fogStart, fogEnd, dist);// more = further
+    float heightAmount = exp(-max(worldPosition.y - dustHeight, 0.0) * 0.15); // less above dustheight
+    float dustAmount = distanceAmount * mix(1.0, heightAmount, 1.0 - distanceAmount); //full at edge
+    finalColor = mix(finalColor, fogColor, dustAmount);
 }
