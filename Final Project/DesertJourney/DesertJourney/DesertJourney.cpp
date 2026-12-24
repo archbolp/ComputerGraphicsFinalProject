@@ -23,6 +23,9 @@
 #include <sstream>
 #include <algorithm>
 
+#include <map>
+#include <cstdlib>
+
 #define BUFFER_OFFSET(i) ((char *)NULL + (i))
 
 static GLFWwindow *window;
@@ -75,6 +78,7 @@ static float playbackSpeed = 2.0f;
 
 //Sand
 static int chunkRadius = 3; //number of chunks eahc side of camera + current
+static float ruinScale = 1.75f;
 
 //direction of camera view from polar and azimuth angles
 static glm::vec3 getViewDirection() {
@@ -565,7 +569,14 @@ struct Building {
 
 	void initialize(glm::vec3 position, glm::vec3 scale, float rotationAngle, glm::vec3 rotationAxis, GLuint textureID, GLuint programID, GLuint shadowProgramID) {	// Define scale of the building geometry
 		this->position = position;
-		this->position.y += duneHeight(position.x, position.z);//on top of dune (variable y)
+		//floating building edges fix
+		float r = glm::max(scale.x, scale.z); 
+		float ground = duneHeight(position.x, position.z);
+		ground = glm::min(ground, duneHeight(position.x + r, position.z + r)); //min at each cornerr
+		ground = glm::min(ground, duneHeight(position.x + r, position.z - r));
+		ground = glm::min(ground, duneHeight(position.x - r, position.z + r));
+		ground = glm::min(ground, duneHeight(position.x - r, position.z - r)); 
+		this->position.y += ground - 0.3f; //-30cm to ensure no floating across all corners
 		this->scale = scale;
 		this->rotationAngle = rotationAngle;
 		this->rotationAxis = rotationAxis;
@@ -950,6 +961,39 @@ struct Model { //model data
 		glDeleteVertexArrays(1, &vertexArrayID);
 	}
 };
+//seed for the chunks
+static unsigned int chunkHash(int chunkX, int chunkZ) {
+	return ((unsigned int)chunkX * 73856093u) ^ ((unsigned int)chunkZ * 19349663u);
+}
+
+//random buil;ding placement in chunks (lab 2)
+static void generateChunk(int chunkX, int chunkZ, float chunkSize, std::vector<Building> &ruins, const std::vector<GLuint> &textures, GLuint programID, GLuint shadowProgramID) {
+	//possible vals random can choose 
+	float columnHeights[] = {2.0f, 2.5f, 3.0f, 4.0f}; // 4-8m
+	float wallLengths[]   = {2.0f, 3.0f, 4.0f};
+	float wallHeights[]   = {1.0f, 1.5f, 2.0f};
+	float slabSizes[]     = {1.0f, 1.5f, 2.0f};
+	float stoneHeights[]  = {1.5f, 2.0f, 2.5f};
+
+	srand(chunkHash(chunkX, chunkZ)); //seeded per chunk
+	rand();
+	int count = rand() % 4; // 0 to 3 buildigns in chunk
+	for (int i = 0; i < count; i++) {
+		ruins.emplace_back();
+		float x = chunkX * chunkSize + (rand() % (int)chunkSize); //positioning
+		float z = chunkZ * chunkSize + (rand() % (int)chunkSize);
+		glm::vec3 scale;
+		int type = rand() % 4; //building type
+		if (type == 0) scale = glm::vec3(0.5f, columnHeights[rand() % 4], 0.5f); //col
+		else if (type == 1) scale = glm::vec3(wallLengths[rand() % 3], wallHeights[rand() % 3], 0.35f); //wall
+		else if (type == 2) scale = glm::vec3(slabSizes[rand() % 3], 0.6f, slabSizes[rand() % 3]);//slab
+		else scale = glm::vec3(0.6f, stoneHeights[rand() % 3], 0.35f); //stone
+		scale *= ruinScale; //bigger/smaller (1.75)
+		float rotationAngle = (float)(rand() % 360);                // random turn (Lab 1 angle + axis)
+		GLuint randomTexture = textures[rand() % textures.size()]; // random texture (Lab 2)
+		ruins.back().initialize(glm::vec3(x, scale.y, z), scale, rotationAngle, glm::vec3(0, 1, 0), randomTexture, programID, shadowProgramID);
+	}
+}
 
 struct MyBot {
 	// Shader variable IDs
@@ -1568,11 +1612,7 @@ int main(void)
 	if (shadowProgramID == 0) {
 		std::cerr << "Failed to load shaders." << std::endl;
 	}
-	srand(42);   // fixed seed = consistant layouts
-	std::vector<Building> buildings(3);
-	buildings[0].initialize(glm::vec3( 0, 4.0f,  0), glm::vec3(0.6f, 4.0f, 0.6f), 0.0f, glm::vec3(0, 1, 0), buildingTextures[rand() % buildingTextures.size()], buildingProgramID, shadowProgramID);
-	buildings[1].initialize(glm::vec3(6, 1.5f, -4), glm::vec3(3.0f, 1.5f, 0.4f), 100.0f, glm::vec3(0, 1, 0), buildingTextures[rand() % buildingTextures.size()], buildingProgramID, shadowProgramID);
-	buildings[2].initialize(glm::vec3(-5, 0.3f,  3), glm::vec3(2.0f, 0.3f, 1.5f), 0.0f, glm::vec3(0, 1, 0), buildingTextures[rand() % buildingTextures.size()], buildingProgramID, shadowProgramID);
+	std::map<std::pair<int, int>, std::vector<Building>> chunkCache; //buildings build for eahc chunk rendered
 
 	Model m;
 	m.load("../DesertJourney/assets/model/rock/namaqualand_boulder_03_4k.obj", "../DesertJourney/assets/model/rock/namaqualand_boulder_03_diff_4k.jpg", 2.0f, glm::vec3(4.0f, duneHeight(4.0f, 6.0f) - 0.2f, 6.0f), buildingProgramID, shadowProgramID);
@@ -1601,6 +1641,27 @@ int main(void)
 
 		// Rendering
 		updateCamera(deltaTime); //runs every frame
+		int cameraChunkX = (int)floor(eye_center.x/sand.chunkSize); //current chunk
+		int cameraChunkZ = (int)floor(eye_center.z/sand.chunkSize);
+		//build for new chunks in range
+		for (int dz = -chunkRadius; dz <= chunkRadius; dz++) {
+			for (int dx = -chunkRadius; dx <= chunkRadius; dx++) {
+				std::pair<int, int> key(cameraChunkX + dx, cameraChunkZ + dz);
+				if (chunkCache.find(key) == chunkCache.end()) { //if no chunk then gen and store
+					generateChunk(key.first, key.second, sand.chunkSize, chunkCache[key], buildingTextures, buildingProgramID, shadowProgramID);
+				}
+			}
+		}
+		for (auto it = chunkCache.begin(); it != chunkCache.end(); ) { //drop if out of range 
+			if (abs(it->first.first - cameraChunkX) > chunkRadius || abs(it->first.second - cameraChunkZ) > chunkRadius) {//determines if in/out of ranage
+				for (Building &ruin : it->second) { //cleanup
+					ruin.cleanup();
+				}
+				it = chunkCache.erase(it);
+			} else {
+				++it;
+			}
+		}
 		glm::vec3 sunPosition = eye_center - sunDirection * 50.0f; //sun pos = same direction of the sun in the sky (sun always above camera)
 		glm::mat4 lightView = glm::lookAt(sunPosition, sunPosition + sunDirection, lightUp); //looks in direction light travels
 		glm::mat4 lightProjection = glm::ortho(-shadowSize, shadowSize, -shadowSize, shadowSize, depthNear, depthFar); //ortho for sun liht (parallel sides)
@@ -1608,8 +1669,10 @@ int main(void)
 		glViewport(0, 0, shadowMapWidth, shadowMapHeight);//render with shadow map
 		glBindFramebuffer(GL_FRAMEBUFFER, FBO);
 		glClear(GL_DEPTH_BUFFER_BIT);
-		for (Building &building : buildings) { //draws every building to the shadow map from sun view
-			building.renderDepth(lightSpaceMatrix);
+		for (auto &chunk : chunkCache) { //draws every building to shadow map from sun view
+			for (Building &ruin : chunk.second) {
+				ruin.renderDepth(lightSpaceMatrix);
+			}
 		}
 		m.renderDepth(lightSpaceMatrix);
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1629,8 +1692,10 @@ int main(void)
 				sand.render(vp, lightSpaceMatrix, chunkOrigin); //draw chunks around camera (3)
 			}
 		}
-		for (Building &building : buildings) {
-			building.render(vp, lightSpaceMatrix);
+		for (auto &chunk : chunkCache) { //renders all ruins
+			for (Building &ruin : chunk.second) {
+				ruin.render(vp, lightSpaceMatrix);
+			}
 		}
 		m.render(vp, lightSpaceMatrix);
 		bot.render(vp);
@@ -1667,8 +1732,10 @@ int main(void)
 	bot.cleanup();
 	sky.cleanup();
 	sand.cleanup();
-	for (Building &building : buildings) {
-		building.cleanup();
+	for (auto &chunk : chunkCache) {
+		for (Building &ruin : chunk.second) {
+			ruin.cleanup();
+		}
 	}
 	m.cleanup();
 	glDeleteProgram(buildingProgramID);   // delete once (shared by all)
