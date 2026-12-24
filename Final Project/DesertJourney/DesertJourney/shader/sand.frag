@@ -1,24 +1,55 @@
 #version 330 core
 
 in vec2 uv;
+in vec4 fragPosLightSpace;
 
 uniform sampler2D textureSampler;
 uniform vec3 sunDirection;
 uniform vec3 sunIntensity;
 uniform vec3 ambientLight;
 
+//shadows 
+uniform sampler2D shadowMap;
+
 out vec3 finalColor;
 
 const float pi = 2 * acos(0);
 
+float findShadow(float cosine) {
+    if (fragPosLightSpace.w <=0) // behind light
+        return 1;
+	vec3 position = fragPosLightSpace.xyz/fragPosLightSpace.w;
+    position = position * 0.5 + 0.5;
+    if (position.x < 0 || position.x > 1 || position.y > 1 || position.y < 0 || position.z > 1 || position.z < 0)
+        return 1; //frustum check
+    float depth = position.z;
+	float bias = max(5e-3 * (1.0 - cosine), 1e-3); //1e-3 //shadow acne fix, bias depends on angle instead of fixed 1e-3
+
+
+	//PCF to get rid of jagged edges (smoothing)
+	vec2 shadowPixelSize = 1.0/textureSize(shadowMap, 0); //shadow map size
+	float shadow = 0.0;
+    for (int x = -1; x <= 1; x++) {
+        for (int y = -1; y <= 1; y++) {
+            float existingDepth = texture(shadowMap, position.xy + vec2(x, y) * shadowPixelSize).r; //nearest depth vs this depth
+            shadow += (depth >= existingDepth + bias) ? 0.2 : 1.0;   // from assignemtn 1e -3
+        }
+    }
+    return shadow/9.0;
+}
+
 void main()
 {
     //  L(x,.)=(P_d/pi) * (N.L) * Phi/(4 * pi * r^2) -- Lab 3's Lambertian model
+	vec3 C = sunIntensity;
     vec3 P_d = pow(texture(textureSampler, uv).rgb, vec3(2.2));
 	vec3 N = vec3(0.0, 1.0, 0.0);// flat so straight up
 	vec3 L = normalize(-sunDirection);
 	float cosine = max(dot(N, L), 0);
-	vec3 rad = (P_d/pi) * cosine * sunIntensity + P_d * ambientLight;
+	vec3 rad = (P_d/pi) * cosine * C;
+	rad *= findShadow(cosine);
+	rad += P_d * ambientLight;
+	
 	vec3 tone_mapping = rad/(1 + rad);
-	finalColor = pow(tone_mapping, vec3(1/2.2));
+	finalColor = pow(tone_mapping, vec3(1/2.2)); //gamma correction
 }

@@ -19,6 +19,10 @@
 #define _USE_MATH_DEFINES
 #include <math.h>
 
+#include <fstream>
+#include <sstream>
+#include <algorithm>
+
 #define BUFFER_OFFSET(i) ((char *)NULL + (i))
 
 static GLFWwindow *window;
@@ -53,6 +57,17 @@ static glm::vec3 lightPosition(-275.0f, 500.0f, 800.0f);
 static glm::vec3 sunDirection = glm::normalize(glm::vec3(-0.4f, -1.0f, -0.3f)); // direction os sunlight
 static glm::vec3 sunIntensity(8.0f, 7.6f, 7.0f);   // sun intentsity 
 static glm::vec3 ambientLight(0.25f, 0.30f, 0.40f); // light from sky and ground reflection
+
+//Shadows
+static glm::vec3 lightUp(0, 0, 1);
+static int shadowMapWidth = 2048; //fixed res (larger map for endless project)
+static int shadowMapHeight = 2048;
+static GLuint FBO = 0; //Framebuffer ID 
+static GLuint shadowDepth = 0; //dpepth texture ID 
+static float shadowSize = 30.0f; // shadow around the camera (each side)
+static float depthNear = 1.0f;// temps //near plane for shadow map
+static float depthFar = 100.0f; //far plane for shadow map (beyond this no shadow)
+static bool saveDepth = false; 
 
 // Animation 
 static bool playAnimation = true;
@@ -110,6 +125,45 @@ static GLuint LoadTextureTileBox(const char *texture_file_path) {
 
     return texture;
 }
+
+static void makeFBO() {
+	glGenTextures(1, &shadowDepth); // depth texture (store for later)
+	glBindTexture(GL_TEXTURE_2D, shadowDepth); //bind tex to depth
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, shadowMapWidth, shadowMapHeight, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL); //storage
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER); // outside map = lit
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+	float borderColor[] = {1.0f, 1.0f, 1.0f, 1.0f};
+	glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderColor);
+	glGenFramebuffers(1, &FBO); // new framebuffer
+	glBindFramebuffer(GL_FRAMEBUFFER, FBO); //bind to fbo
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadowDepth, 0); //attach texture to fbo
+	glDrawBuffer(GL_NONE); //no colour
+	glReadBuffer(GL_NONE);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+static void saveDepthTexture(GLuint fbo, std::string filename) {
+    int width = shadowMapWidth;
+    int height = shadowMapHeight;
+	if (shadowMapWidth == 0 || shadowMapHeight == 0) {
+		width = windowWidth;
+		height = windowHeight;
+	}
+    int channels = 3;
+
+    std::vector<float> depth(width * height);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glReadPixels(0, 0, width, height, GL_DEPTH_COMPONENT, GL_FLOAT, depth.data());
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    std::vector<unsigned char> img(width * height * 3);
+    for (int i = 0; i < width * height; ++i) img[3*i] = img[3*i+1] = img[3*i+2] = depth[i] * 255;
+
+    stbi_write_png(filename.c_str(), width, height, channels, img.data(), width * channels);
+}
+
 struct Sky {
     glm::vec3 position;
     glm::vec3 scale;
@@ -272,6 +326,8 @@ struct Sand {
 	GLuint sunDirectionID = 0;
 	GLuint sunIntensityID = 0;
 	GLuint ambientLightID = 0;
+	GLuint lightSpaceMatrixID = 0;
+	GLuint shadowMapID = 0;
 
     void initialize(const char *texturePath) {
         glGenVertexArrays(1, &vertexArrayID);
@@ -291,12 +347,14 @@ struct Sand {
 		sunDirectionID = glGetUniformLocation(programID, "sunDirection");
 		sunIntensityID = glGetUniformLocation(programID, "sunIntensity");
 		ambientLightID = glGetUniformLocation(programID, "ambientLight");
-        uvScaleID        = glGetUniformLocation(programID, "uvScale");
+        lightSpaceMatrixID = glGetUniformLocation(programID, "lightSpaceMatrix");
+	    shadowMapID = glGetUniformLocation(programID, "shadowMap");
+		uvScaleID        = glGetUniformLocation(programID, "uvScale");
         textureID = LoadTextureTileBox(texturePath);
         glBindVertexArray(0);
 	}
 
-	void render(glm::mat4 cameraMatrix) {
+	void render(glm::mat4 cameraMatrix, glm::mat4 lightSpaceMatrix) {
 		glBindVertexArray(vertexArrayID); 
 		glUseProgram(programID);
 
@@ -312,6 +370,12 @@ struct Sand {
 		glUniform3fv(sunDirectionID, 1, &sunDirection[0]);
 		glUniform3fv(sunIntensityID, 1, &sunIntensity[0]);
 		glUniform3fv(ambientLightID, 1, &ambientLight[0]);
+
+		//shadow data
+		glUniformMatrix4fv(lightSpaceMatrixID, 1, GL_FALSE, &lightSpaceMatrix[0][0]);
+		glActiveTexture(GL_TEXTURE2);
+		glBindTexture(GL_TEXTURE_2D, shadowDepth);
+		glUniform1i(shadowMapID, 2);
 
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, textureID);
@@ -450,16 +514,22 @@ struct Building {
 	GLuint ambientLightID;
 	GLuint textureSamplerID;
 	GLuint programID;
+	GLuint shadowProgramID;
+	GLuint depthLightSpaceMatrixID;
+	GLuint depthModelMatrixID;
+	GLuint modelMatrixID;
+	GLuint lightSpaceMatrixID;
+	GLuint shadowMapID;
 
-	void initialize(glm::vec3 position, glm::vec3 scale, float rotationAngle, glm::vec3 rotationAxis, GLuint textureID, GLuint programID) {
-		// Define scale of the building geometry
+	void initialize(glm::vec3 position, glm::vec3 scale, float rotationAngle, glm::vec3 rotationAxis, GLuint textureID, GLuint programID, GLuint shadowProgramID) {	// Define scale of the building geometry
 		this->position = position;
 		this->scale = scale;
 		this->rotationAngle = rotationAngle;
 		this->rotationAxis = rotationAxis;
 		this->textureID = textureID; //added for differnt building textures
 		this->programID = programID; //load once
-
+		this->shadowProgramID = shadowProgramID;
+		
 		for (int i = 0; i < 72; i += 12) { //getting normals for boxes
 			glm::vec3 v0(vertex_buffer_data[i],     vertex_buffer_data[i + 1], vertex_buffer_data[i + 2]);
 			glm::vec3 v1(vertex_buffer_data[i + 3], vertex_buffer_data[i + 4], vertex_buffer_data[i + 5]);
@@ -517,10 +587,16 @@ struct Building {
 		textureSamplerID = glGetUniformLocation(programID,"textureSampler");
 
 		normalMatrixID = glGetUniformLocation(programID, "normalMatrix");
+		//light
 		sunDirectionID = glGetUniformLocation(programID, "sunDirection");
 		sunIntensityID = glGetUniformLocation(programID, "sunIntensity");
 		ambientLightID = glGetUniformLocation(programID, "ambientLight");
-
+		//shadow
+		depthLightSpaceMatrixID = glGetUniformLocation(shadowProgramID, "lightSpaceMatrix"); 
+		depthModelMatrixID = glGetUniformLocation(shadowProgramID, "model");
+		modelMatrixID = glGetUniformLocation(programID, "model");
+		lightSpaceMatrixID = glGetUniformLocation(programID, "lightSpaceMatrix");
+		shadowMapID = glGetUniformLocation(programID, "shadowMap");
         // TODO: Load a texture 
 
         // TODO: Get a handle to texture sampler 
@@ -528,7 +604,30 @@ struct Building {
         // -------------------------------------
 	}
 
-	void render(glm::mat4 cameraMatrix) {
+	glm::mat4 getModelMatrix() { //builds model matrix based on position, rotation, and scale
+	glm::mat4 modelMatrix = glm::mat4(1.0f);
+	modelMatrix = glm::translate(modelMatrix, position);
+	modelMatrix = glm::rotate(modelMatrix, glm::radians(rotationAngle), rotationAxis);
+	modelMatrix = glm::scale(modelMatrix, scale);
+	return modelMatrix;
+	}
+
+	void renderDepth(glm::mat4 lightSpaceMatrix) { //gets depth from lights POV
+	glUseProgram(shadowProgramID); //depth only shader
+	glBindVertexArray(vertexArrayID);
+	glEnableVertexAttribArray(0);
+	glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
+	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, 0);
+	glm::mat4 model = getModelMatrix(); //for vert 
+	glUniformMatrix4fv(depthLightSpaceMatrixID, 1, GL_FALSE, &lightSpaceMatrix[0][0]); //projection matrix
+	glUniformMatrix4fv(depthModelMatrixID, 1, GL_FALSE, &model[0][0]);
+	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBufferID);
+	glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0); //draw indices for boxes
+	glDisableVertexAttribArray(0);
+	glBindVertexArray(0);
+	}
+
+	void render(glm::mat4 cameraMatrix, glm::mat4 lightSpaceMatrix) {
 		glBindVertexArray(vertexArrayID); //binding for sky and grass
 		glUseProgram(programID);
 
@@ -564,10 +663,18 @@ struct Building {
 		glm::mat3 normalMatrix = glm::transpose(glm::inverse(glm::mat3(modelMatrix)));
 		glUniformMatrix3fv(normalMatrixID, 1, GL_FALSE, &normalMatrix[0][0]);
 
-		// Sun data
+		//Sun data
 		glUniform3fv(sunDirectionID, 1, &sunDirection[0]);
 		glUniform3fv(sunIntensityID, 1, &sunIntensity[0]);
 		glUniform3fv(ambientLightID, 1, &ambientLight[0]);
+
+		glUniformMatrix4fv(modelMatrixID, 1, GL_FALSE, &modelMatrix[0][0]);
+
+		//shadow data
+		glUniformMatrix4fv(lightSpaceMatrixID, 1, GL_FALSE, &lightSpaceMatrix[0][0]);
+		glActiveTexture(GL_TEXTURE2);
+	    glBindTexture(GL_TEXTURE_2D, shadowDepth);
+		glUniform1i(shadowMapID, 2);
 
 		// TODO: Enable UV buffer and texture sampler
 		// ------------------------------------------
@@ -599,6 +706,207 @@ struct Building {
 		glDeleteBuffers(1, &normalBufferID);
 	}
 }; 
+
+struct Model { //model data
+	std::vector<GLfloat> positions, normals, uvData;
+	GLsizei vertexCount = 0;
+	GLuint vertexArrayID;
+	GLuint vertexBufferID;
+	GLuint normalBufferID; //buffers & textures
+	GLuint uvBufferID;
+	GLuint textureModel;
+
+	//shader IDs (once)
+	GLuint programID;
+	GLuint shadowProgramID;
+	GLuint mvpMatrixID;
+	GLuint normalMatrixID;
+	GLuint modelMatrixID;
+	GLuint textureSamplerID;
+	GLuint sunDirectionID;
+	GLuint sunIntensityID;
+	GLuint ambientLightID;
+	GLuint lightSpaceMatrixID;
+	GLuint shadowMapID;
+	GLuint depthLightSpaceMatrixID;
+	GLuint depthModelMatrixID;
+
+	//load file
+	bool load(const std::string& path, const char* texturePath, float longSide, glm::vec3 floorPos, GLuint programID, GLuint shadowProgramID) {
+		std::ifstream file(path);
+		std::vector<glm::vec3> OBJVerts;
+		std::vector<glm::vec2> OBJUvs;
+		std::vector<int> triangleVertIndices, triangleUvIndices;
+		std::string line;
+		while (std::getline(file, line)) { //each line = triangle
+			std::istringstream l(line);
+			std::string type;
+			l >> type; // type of data = (v, vt, f)
+			if (type == "v") {
+				glm::vec3 v;
+				l >> v.x >> v.y >> v.z;
+				OBJVerts.push_back(v);
+			}
+			else if (type =="vt") {
+				glm::vec2 t;
+				l >> t.x >> t.y;
+				OBJUvs.push_back(t);
+			}
+			else if (type == "f") {
+				int c[4], t[4], n = 0;
+				std::string token;
+				while (n < 4 && l >> token) {
+					c[n] = std::stoi(token) - 1;
+					t[n] = std::stoi(token.substr(token.find('/') + 1)) - 1;// texture coordinate
+					n++;
+				}
+				triangleVertIndices.push_back(c[0]);
+				triangleVertIndices.push_back(c[1]);
+				triangleVertIndices.push_back(c[2]);
+				triangleUvIndices.push_back(t[0]);
+				triangleUvIndices.push_back(t[1]);
+				triangleUvIndices.push_back(t[2]);
+				if (n == 4) {    // 2 triangles per quad
+					triangleVertIndices.push_back(c[0]);
+					triangleVertIndices.push_back(c[2]);
+					triangleVertIndices.push_back(c[3]);
+					triangleUvIndices.push_back(t[0]);
+					triangleUvIndices.push_back(t[2]);
+					triangleUvIndices.push_back(t[3]);
+				}
+			}
+		}
+		if (OBJVerts.empty() || OBJUvs.empty()) { //new: OBJ needs vertices and UVs (v/vt)
+			std::cerr << "OBJ missing vertices or UVs: " << path << std::endl;
+			return false;
+		}
+		glm::vec3 cMin = OBJVerts[0], cMax = OBJVerts[0]; //for scaling
+		for (size_t i = 0; i <OBJVerts.size(); i++) {
+			cMin = glm::min(cMin, OBJVerts[i]);
+			cMax = glm::max(cMax, OBJVerts[i]);
+		}
+		glm::vec3 size = cMax - cMin;
+		float scale = longSide/std::max(size.x,std::max(size.y, size.z)); //long side = target
+		glm::vec3 centre((cMin.x + cMax.x)/2.0f, cMin.y, (cMin.z+ cMax.z)/2.0f); //bottom centre
+		for (size_t i= 0; i < triangleVertIndices.size(); i += 3) { //buffers
+			glm::vec3 p[3];
+			for (int j = 0; j < 3; j++) {
+				p[j] = (OBJVerts[triangleVertIndices[i+j]] - centre) * scale + floorPos;
+			}
+			glm::vec3 n = glm::normalize(glm::cross(p[1] - p[0], p[2] - p[0])); //normal for triangles
+			for (int k = 0; k < 3; k++) {
+				positions.push_back(p[k].x); positions.push_back(p[k].y); positions.push_back(p[k].z);
+				normals.push_back(n.x); normals.push_back(n.y); normals.push_back(n.z);
+				glm::vec2 t = OBJUvs[triangleUvIndices[i + k]];
+				uvData.push_back(t.x);
+				uvData.push_back(1.0f - t.y);
+			}
+		}
+		vertexCount = (GLsizei)(positions.size()/3);
+		std::cout << "Model triangles: " << vertexCount/3 << std::endl;
+
+		glGenVertexArrays(1, &vertexArrayID); //creates vertex array
+		glBindVertexArray(vertexArrayID);
+		// buffer stores vertex data
+		glGenBuffers(1, &vertexBufferID);
+		glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
+		glBufferData(GL_ARRAY_BUFFER, positions.size() * sizeof(GLfloat), positions.data(), GL_STATIC_DRAW);
+		//buffer stores normals
+		glGenBuffers(1, &normalBufferID);
+		glBindBuffer(GL_ARRAY_BUFFER, normalBufferID);
+		glBufferData(GL_ARRAY_BUFFER, normals.size() * sizeof(GLfloat), normals.data(), GL_STATIC_DRAW);
+		// buffer stores coordinates
+		glGenBuffers(1, &uvBufferID);
+		glBindBuffer(GL_ARRAY_BUFFER, uvBufferID);
+		glBufferData(GL_ARRAY_BUFFER, uvData.size() * sizeof(GLfloat), uvData.data(), GL_STATIC_DRAW);
+		textureModel = LoadTextureTileBox(texturePath); //load model 
+		// Shared
+		this->programID = programID;
+		this->shadowProgramID = shadowProgramID;
+
+		// Get once
+		mvpMatrixID = glGetUniformLocation(programID, "MVP");
+		normalMatrixID = glGetUniformLocation(programID, "normalMatrix");
+		modelMatrixID = glGetUniformLocation(programID, "model");
+		textureSamplerID = glGetUniformLocation(programID, "textureSampler");
+		sunDirectionID = glGetUniformLocation(programID, "sunDirection");
+		sunIntensityID = glGetUniformLocation(programID, "sunIntensity");
+		ambientLightID = glGetUniformLocation(programID, "ambientLight");
+		lightSpaceMatrixID = glGetUniformLocation(programID, "lightSpaceMatrix");
+		shadowMapID = glGetUniformLocation(programID, "shadowMap");
+		depthLightSpaceMatrixID = glGetUniformLocation(shadowProgramID, "lightSpaceMatrix");
+		depthModelMatrixID = glGetUniformLocation(shadowProgramID, "model");
+
+		glBindVertexArray(0);
+		return true;
+	}
+
+	void renderDepth(glm::mat4 lightSpaceMatrix) { //gets depth from light source
+		glUseProgram(shadowProgramID);  //depth only shader
+		glBindVertexArray(vertexArrayID);
+		glEnableVertexAttribArray(0);
+		glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
+		glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, 0);
+		glm::mat4 model = glm::mat4(1.0f);//for vert
+		glUniformMatrix4fv(depthLightSpaceMatrixID, 1, GL_FALSE, &lightSpaceMatrix[0][0]);//proj matrix
+		glUniformMatrix4fv(depthModelMatrixID, 1, GL_FALSE, &model[0][0]);
+		glDrawArrays(GL_TRIANGLES, 0, vertexCount);
+		glDisableVertexAttribArray(0);
+		glBindVertexArray(0);
+	}
+
+	void render(glm::mat4 cameraMatrix, glm::mat4 lightSpaceMatrix) {
+		glUseProgram(programID);
+		glBindVertexArray(vertexArrayID);
+
+		glEnableVertexAttribArray(0);
+		glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
+		glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, 0);
+
+		glEnableVertexAttribArray(1); //normals
+		glBindBuffer(GL_ARRAY_BUFFER, normalBufferID);
+		glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 0, 0);
+
+		glEnableVertexAttribArray(2); //uvs
+		glBindBuffer(GL_ARRAY_BUFFER, uvBufferID);
+		glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 0, 0);
+		glm::mat4 model = glm::mat4(1.0f);
+		glm::mat3 normalMatrix = glm::mat3(1.0f);
+		glUniformMatrix4fv(mvpMatrixID, 1, GL_FALSE, &cameraMatrix[0][0]);
+		glUniformMatrix4fv(modelMatrixID, 1, GL_FALSE, &model[0][0]);
+		glUniformMatrix3fv(normalMatrixID, 1, GL_FALSE, &normalMatrix[0][0]);
+
+		//Sun data
+		glUniform3fv(sunDirectionID, 1, &sunDirection[0]);
+		glUniform3fv(sunIntensityID, 1, &sunIntensity[0]);
+		glUniform3fv(ambientLightID, 1, &ambientLight[0]);
+
+		//shadow data
+		glUniformMatrix4fv(lightSpaceMatrixID, 1, GL_FALSE, &lightSpaceMatrix[0][0]);
+		glActiveTexture(GL_TEXTURE2);
+		glBindTexture(GL_TEXTURE_2D, shadowDepth);
+		glUniform1i(shadowMapID, 2);
+
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, textureModel);
+		glUniform1i(textureSamplerID, 0);
+
+		glDrawArrays(GL_TRIANGLES, 0, vertexCount);
+
+		glDisableVertexAttribArray(0);
+		glDisableVertexAttribArray(1);
+		glDisableVertexAttribArray(2);
+		glBindVertexArray(0);
+	}
+
+	void cleanup() {
+		glDeleteBuffers(1, &vertexBufferID);
+		glDeleteBuffers(1, &normalBufferID);
+		glDeleteBuffers(1, &uvBufferID);
+		glDeleteTextures(1, &textureModel);
+		glDeleteVertexArrays(1, &vertexArrayID);
+	}
+};
 
 struct MyBot {
 	// Shader variable IDs
@@ -1186,6 +1494,7 @@ int main(void)
 		std::cerr << "Failed to initialize OpenGL context." << std::endl;
 		return -1;
 	}
+	makeFBO();
 
 	// Background
 	glClearColor(0.2f, 0.2f, 0.25f, 0.0f);
@@ -1212,12 +1521,18 @@ int main(void)
 	if (buildingProgramID == 0) {
 		std::cerr << "Failed to load building shaders." << std::endl;
 	}
+	GLuint shadowProgramID = LoadShadersFromFile("../DesertJourney/shader/shadow.vert", "../DesertJourney/shader/shadow.frag");
+	if (shadowProgramID == 0) {
+		std::cerr << "Failed to load shaders." << std::endl;
+	}
 	srand(42);   // fixed seed = consistant layouts
 	std::vector<Building> buildings(3);
-	buildings[0].initialize(glm::vec3( 0, 4.0f,  0), glm::vec3(0.6f, 4.0f, 0.6f), 0.0f, glm::vec3(0, 1, 0), buildingTextures[rand() % buildingTextures.size()], buildingProgramID);
-	buildings[1].initialize(glm::vec3(6, 1.5f, -4), glm::vec3(3.0f, 1.5f, 0.4f), 100.0f, glm::vec3(0, 1, 0), buildingTextures[rand() % buildingTextures.size()], buildingProgramID);
-	buildings[2].initialize(glm::vec3(-5, 0.3f,  3), glm::vec3(2.0f, 0.3f, 1.5f), 0.0f, glm::vec3(0, 1, 0), buildingTextures[rand() % buildingTextures.size()], buildingProgramID);
+	buildings[0].initialize(glm::vec3( 0, 4.0f,  0), glm::vec3(0.6f, 4.0f, 0.6f), 0.0f, glm::vec3(0, 1, 0), buildingTextures[rand() % buildingTextures.size()], buildingProgramID, shadowProgramID);
+	buildings[1].initialize(glm::vec3(6, 1.5f, -4), glm::vec3(3.0f, 1.5f, 0.4f), 100.0f, glm::vec3(0, 1, 0), buildingTextures[rand() % buildingTextures.size()], buildingProgramID, shadowProgramID);
+	buildings[2].initialize(glm::vec3(-5, 0.3f,  3), glm::vec3(2.0f, 0.3f, 1.5f), 0.0f, glm::vec3(0, 1, 0), buildingTextures[rand() % buildingTextures.size()], buildingProgramID, shadowProgramID);
 
+	Model m;
+	m.load("../DesertJourney/assets/model/rock/namaqualand_boulder_03_4k.obj", "../DesertJourney/assets/model/rock/namaqualand_boulder_03_diff_4k.jpg", 2.0f, glm::vec3(4.0f, 0.0f, 6.0f), buildingProgramID, shadowProgramID);
 	// Camera setup
     glm::mat4 viewMatrix, projectionMatrix;
 	projectionMatrix = glm::perspective(glm::radians(FoV), (float)windowWidth / windowHeight, zNear, zFar);
@@ -1228,10 +1543,8 @@ int main(void)
 	float fTime = 0.0f;			// Time for measuring fps
 	unsigned long frames = 0;
 
-	// Main loop
 	do
 	{
-		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
 		// Update states for animation
         double currentTime = glfwGetTime();
@@ -1244,15 +1557,40 @@ int main(void)
 		}
 
 		// Rendering
-		updateCamera(deltaTime);
+		updateCamera(deltaTime); //runs every frame
+		glm::vec3 sunPosition = eye_center - sunDirection * 50.0f; //sun pos = same direction of the sun in the sky (sun always above camera)
+		glm::mat4 lightView = glm::lookAt(sunPosition, sunPosition + sunDirection, lightUp); //looks in direction light travels
+		glm::mat4 lightProjection = glm::ortho(-shadowSize, shadowSize, -shadowSize, shadowSize, depthNear, depthFar); //ortho for sun liht (parallel sides)
+		glm::mat4 lightSpaceMatrix = lightProjection * lightView; //combine view and proj  for matrix
+		glViewport(0, 0, shadowMapWidth, shadowMapHeight);//render with shadow map
+		glBindFramebuffer(GL_FRAMEBUFFER, FBO);
+		glClear(GL_DEPTH_BUFFER_BIT);
+		for (Building &building : buildings) { //draws every building to the shadow map from sun view
+			building.renderDepth(lightSpaceMatrix);
+		}
+		m.renderDepth(lightSpaceMatrix);
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		//reset back to notrmal rendering
+		int screenWidth, screenHeight; 
+		glfwGetFramebufferSize(window, &screenWidth, &screenHeight);
+		glViewport(0, 0, screenWidth, screenHeight);
+		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 		viewMatrix = glm::lookAt(eye_center, lookat, up);
 		sky.render(projectionMatrix, viewMatrix, eye_center);
 		glm::mat4 vp = projectionMatrix * viewMatrix;
-		sand.render(vp);
+		sand.render(vp, lightSpaceMatrix);
 		for (Building &building : buildings) {
-			building.render(vp);
+			building.render(vp, lightSpaceMatrix);
 		}
+		m.render(vp, lightSpaceMatrix);
 		bot.render(vp);
+
+		if (saveDepth) {
+			std::string filename = "shadow_depth.png";
+			saveDepthTexture(FBO, filename);
+			std::cout << "Depth texture saved to " << filename << std::endl;
+			saveDepth = false;
+		}
 
 		// FPS tracking 
 		// Count number of frames over a few seconds and take average
@@ -1280,12 +1618,17 @@ int main(void)
 	sky.cleanup();
 	sand.cleanup();
 	for (Building &building : buildings) {
-    building.cleanup();
+		building.cleanup();
 	}
-	glDeleteProgram(buildingProgramID);   // delete once (shared by all buildings)
+	m.cleanup();
+	glDeleteProgram(buildingProgramID);   // delete once (shared by all)
+	glDeleteProgram(shadowProgramID);
 	for (GLuint tex : buildingTextures) {
 		glDeleteTextures(1, &tex);
 	}
+	glDeleteFramebuffers(1, &FBO);
+	glDeleteTextures(1, &shadowDepth);
+	
 	
 	// Close OpenGL window and terminate GLFW
 	glfwTerminate();
@@ -1300,6 +1643,11 @@ static void key_callback(GLFWwindow *window, int key, int scancode, int action, 
 		eye_center = glm::vec3(15.0f, 2.0f, 15.0f);
 		viewAzimuth = -2.356f;
 		viewPolar = -0.17f;
+	}
+
+	if (key == GLFW_KEY_P && action == GLFW_PRESS)
+	{
+		saveDepth = true;
 	}
 
 	if (key == GLFW_KEY_SPACE && action == GLFW_PRESS)

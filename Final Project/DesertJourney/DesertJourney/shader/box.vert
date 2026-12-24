@@ -8,11 +8,14 @@ layout(location = 2) in vec2 vertexUV;
 // Matrix for vertex transformation
 uniform mat4 MVP;
 uniform mat3 normalMatrix; //turns nirmals into buildings, handles non uniformity 
+uniform mat4 model;
+uniform mat4 lightSpaceMatrix;
 
 // Output 
 // TODO: To add UV to this vertex shader 
 out vec2 uv;
 out vec3 worldNormal;
+out vec4 fragPosLightSpace;
 
 void main() {
     // Transform vertex
@@ -20,4 +23,5 @@ void main() {
     // TODO: Pass UV to the fragment shader  
     uv = vertexUV; 
     worldNormal = normalMatrix * vertexNormal;
+	fragPosLightSpace = lightSpaceMatrix * model * vec4(vertexPosition, 1);
 }
