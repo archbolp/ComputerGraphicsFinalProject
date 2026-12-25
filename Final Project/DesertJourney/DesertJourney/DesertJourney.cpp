@@ -44,6 +44,7 @@ static glm::vec3 up(0.0f, 1.0f, 0.0f);
 static float FoV = 45.0f;
 static float zNear = 0.1f;
 static float zFar = 1000.0f; 
+static bool freeCam = false; //3rd person free cam C toggle
 
 // View control
 static float viewAzimuth = -2.356f;	// left/right 
@@ -61,13 +62,19 @@ static glm::vec3 sunDirection = glm::normalize(glm::vec3(-0.4f, -1.0f, -0.3f)); 
 static glm::vec3 sunIntensity(8.0f, 7.6f, 7.0f);   // sun intentsity 
 static glm::vec3 ambientLight(0.25f, 0.30f, 0.40f); // light from sky and ground reflection
 
+//Day/Night 
+static float timeOfDay = 10.0f;  // 24 hr
+static float daySpeed = 0.2f;    // 1 day = 2 min
+static float sunTilt = 0.4f;     // tilted 
+static bool pauseTime = false;   // T to toggle on off
+
 //Shadows
 static glm::vec3 lightUp(0, 0, 1);
-static int shadowMapWidth = 2048; //fixed res (larger map for endless project)
-static int shadowMapHeight = 2048;
+static int shadowMapWidth = 4096; //fixed res (larger map for endless project) //2048
+static int shadowMapHeight = 4096; //2048
 static GLuint FBO = 0; //Framebuffer ID 
 static GLuint shadowDepth = 0; //dpepth texture ID 
-static float shadowSize = 30.0f; // shadow around the camera (each side)
+static float shadowSize = 30.0f; // shadow around the camera (each side) //30
 static float depthNear = 1.0f;// temps //near plane for shadow map
 static float depthFar = 100.0f; //far plane for shadow map (beyond this no shadow)
 static bool saveDepth = false; 
@@ -75,6 +82,7 @@ static bool saveDepth = false;
 // Animation 
 static bool playAnimation = true;
 static float playbackSpeed = 2.0f;
+static int foxAni = 0; //0 = rest, 1 == wlak, 2 == run
 
 //Sand
 static int chunkRadius = 3; //number of chunks eahc side of camera + current
@@ -123,16 +131,29 @@ static float duneHeight(float x, float z) {
 };
 
 static void updateCamera(float deltaTime) {
+	if (freeCam) { // free cam
+		float speed = moveSpeed;
+		if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS) speed *= 4.0f;
+		glm::vec3 forward(cos(viewAzimuth), 0.0f, sin(viewAzimuth));
+		if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS) eye_center += forward * speed * deltaTime;
+		if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS) eye_center -= forward * speed * deltaTime;
+		if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS) viewAzimuth -= turnSpeed * deltaTime;
+		if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS) viewAzimuth += turnSpeed * deltaTime;
+		eye_center.y = duneHeight(eye_center.x, eye_center.z) + 1.0f; 
+		lookat = eye_center + getViewDirection();
+		foxAni = 0; // stand ani
+		return;
+	}
 	float speed = moveSpeed;
 	if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS) { //shift to run
 		speed *= 4.0f; // run speed
 	}
 	glm::vec3 forward(cos(viewAzimuth), 0.0f, sin(viewAzimuth));
 	if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS) {
-		eye_center += forward * speed * deltaTime; //forward
+		foxPosition += forward * speed * deltaTime; //forward
 	}
 	if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS) {
-		eye_center -= forward * speed * deltaTime; //back
+		foxPosition -= forward * speed * deltaTime; //back
 	}
 	if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS) {
 		viewAzimuth -= turnSpeed * deltaTime; //left
@@ -140,8 +161,21 @@ static void updateCamera(float deltaTime) {
 	if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS) {
 		viewAzimuth += turnSpeed * deltaTime; // right
 	}
-	eye_center.y = glm::max(duneHeight(eye_center.x, eye_center.z), poolLevel) + 1.0f; // above dunes and water
-	lookat = eye_center + getViewDirection(); // look one step ahead
+	bool moving = glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS;
+	bool running = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS;
+	if (!moving) foxAni = 0;      // stand
+	else if (running) foxAni = 2; //run
+	else foxAni = 1;//walk
+	float distToPool = glm::length(glm::vec2(foxPosition.x, foxPosition.z) - poolCentre);
+	float ground = duneHeight(foxPosition.x, foxPosition.z);
+	if (distToPool < poolRadius + poolShore * 0.5f) ground = glm::max(ground, poolLevel); // only float on the water, else dune height
+	foxPosition.y = ground;
+	foxFace = 1.5708f - viewAzimuth; //fox face = smae as camera direction
+
+	//3P camera behind fox
+	eye_center = foxPosition - getViewDirection() * viewDistance;
+	eye_center.y = glm::max(eye_center.y, duneHeight(eye_center.x, eye_center.z) + 0.5f);
+	lookat = foxPosition + glm::vec3(0.0f, 0.5f, 0.0f); //behind
 }
 
 static bool chunkBehindCamera(int chunkX, int chunkZ, float chunkSize) { //checks for chunks behind where camera facing
@@ -1277,6 +1311,11 @@ struct Fox {
 	GLuint dustHeightID;
 	GLuint emissiveColorID;
 	GLuint textureID;
+	//shadow on ground
+	GLuint shadowProgramID;
+	GLuint depthLightSpaceMatrixID;
+	GLuint depthModelMatrixID;
+	GLuint depthJointMatricesID;
 
 	tinygltf::Model model;
 
@@ -1577,8 +1616,8 @@ struct Fox {
 		// TODO: your code here 
 		// -------------------------------------------------
 		if (model.animations.size() > 0) {
-        const tinygltf::Animation &animation = model.animations[0];
-        const AnimationObject &animationObject = animationObjects[0];
+        const tinygltf::Animation &animation = model.animations[foxAni];
+        const AnimationObject &animationObject = animationObjects[foxAni];
 		//rest pose of every node(Translation Rotation Scale)
 		std::vector<glm::vec3> nodeT(model.nodes.size(), glm::vec3(0.0f));
 		std::vector<glm::quat> nodeR(model.nodes.size(), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
@@ -1645,6 +1684,11 @@ struct Fox {
 		{
 			std::cerr << "Failed to load shaders." << std::endl;
 		}
+		//shadow shader
+		shadowProgramID = LoadShadersFromFile("../DesertJourney/shader/shadowf.vert", "../DesertJourney/shader/shadowf.frag");
+		depthLightSpaceMatrixID = glGetUniformLocation(shadowProgramID, "lightSpaceMatrix");
+		depthModelMatrixID = glGetUniformLocation(shadowProgramID, "model");
+		depthJointMatricesID = glGetUniformLocation(shadowProgramID, "jointMatrices");
 
 		// Get a handle for GLSL variables
 		mvpMatrixID = glGetUniformLocation(programID, "MVP");
@@ -1817,6 +1861,14 @@ struct Fox {
 		}
 	}
 
+	void renderDepth(glm::mat4 lightSpaceMatrix, glm::mat4 modelMatrix) { //get depth from sun
+		glUseProgram(shadowProgramID); //depth shader
+		glUniformMatrix4fv(depthLightSpaceMatrixID, 1, GL_FALSE, &lightSpaceMatrix[0][0]); //proj matrix
+		glUniformMatrix4fv(depthModelMatrixID, 1, GL_FALSE, &modelMatrix[0][0]);
+		glUniformMatrix4fv(depthJointMatricesID, skinObjects[0].jointMatrices.size(), GL_FALSE, glm::value_ptr(skinObjects[0].jointMatrices[0]));
+		drawModel(primitiveObjects, model);
+	}
+
 	void render(glm::mat4 cameraMatrix, glm::mat4 lightSpaceMatrix, glm::mat4 modelMatrix) {
 		glUseProgram(programID);
 		
@@ -1862,6 +1914,7 @@ struct Fox {
 	void cleanup() {
 		glDeleteTextures(1, &textureID);
 		glDeleteProgram(programID);
+		glDeleteProgram(shadowProgramID);
 	}
 }; 
 
@@ -2027,6 +2080,7 @@ int main(void)
 		glm::mat4 lightView = glm::lookAt(sunPosition, sunPosition + sunDirection, lightUp); //looks in direction light travels
 		glm::mat4 lightProjection = glm::ortho(-shadowSize, shadowSize, -shadowSize, shadowSize, depthNear, depthFar); //ortho for sun liht (parallel sides)
 		glm::mat4 lightSpaceMatrix = lightProjection * lightView; //combine view and proj  for matrix
+		glm::mat4 foxModel = glm::translate(glm::mat4(1.0f), foxPosition) * glm::rotate(glm::mat4(1.0f), foxFace, glm::vec3(0.0f, 1.0f, 0.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(foxScale));
 		glViewport(0, 0, shadowMapWidth, shadowMapHeight);//render with shadow map
 		glBindFramebuffer(GL_FRAMEBUFFER, FBO);
 		glClear(GL_DEPTH_BUFFER_BIT);
@@ -2042,6 +2096,7 @@ int main(void)
 		for (ModelInstance &t : trees2) {
 			tree2.renderDepth(lightSpaceMatrix, t.getModelMatrix());
 		}
+		fox.renderDepth(lightSpaceMatrix, foxModel); //fox shadow
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 		//reset back to notrmal rendering
 		int screenWidth, screenHeight; 
@@ -2076,8 +2131,6 @@ int main(void)
 		for (ModelInstance &t : trees2) {
 			tree2.render(vp, lightSpaceMatrix, t.getModelMatrix());
 		}
-		foxPosition.y = duneHeight(foxPosition.x, foxPosition.z); 
-		glm::mat4 foxModel = glm::translate(glm::mat4(1.0f), foxPosition) * glm::rotate(glm::mat4(1.0f), foxFace, glm::vec3(0.0f, 1.0f, 0.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(foxScale));
 		fox.render(vp, lightSpaceMatrix, foxModel);
 
 		if (saveDepth) {
@@ -2143,6 +2196,7 @@ static void key_callback(GLFWwindow *window, int key, int scancode, int action, 
 	if (key == GLFW_KEY_R && action == GLFW_PRESS) // R = reset camersa
 	{
 		eye_center = glm::vec3(15.0f, 2.0f, 15.0f);
+		foxPosition = glm::vec3(20.0f, 0.0f, 18.0f);
 		viewAzimuth = -2.356f;
 		viewPolar = -0.17f;
 	}
@@ -2155,6 +2209,11 @@ static void key_callback(GLFWwindow *window, int key, int scancode, int action, 
 	if (key == GLFW_KEY_SPACE && action == GLFW_PRESS)
 	{
 		playAnimation = !playAnimation;
+	}
+
+	if (key == GLFW_KEY_C && action == GLFW_PRESS)
+	{
+		freeCam= !freeCam; // 3P/free roam
 	}
 
 	if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
