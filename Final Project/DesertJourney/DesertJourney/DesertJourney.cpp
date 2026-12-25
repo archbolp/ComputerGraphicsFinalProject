@@ -102,6 +102,7 @@ static float poolShore = 25.0f;    // width of slope
 //Fox
 static float foxScale = 0.01f;
 static glm::vec3 foxPosition(20.0f, 0.0f, 18.0f); //start
+static float foxFace = 0.0f;//direction fox faces
 
 //direction of camera view from polar and azimuth angles
 static glm::vec3 getViewDirection() {
@@ -1262,6 +1263,20 @@ struct Fox {
 	GLuint lightPositionID;
 	GLuint lightIntensityID;
 	GLuint programID;
+	GLuint modelMatrixID;
+	GLuint textureSamplerID;
+	GLuint sunDirectionID;
+	GLuint sunIntensityID;
+	GLuint ambientLightID;
+	GLuint lightSpaceMatrixID;
+	GLuint shadowMapID;
+	GLuint cameraPositionID;
+	GLuint fogColorID;
+	GLuint fogStartID;
+	GLuint fogEndID;
+	GLuint dustHeightID;
+	GLuint emissiveColorID;
+	GLuint textureID;
 
 	tinygltf::Model model;
 
@@ -1625,7 +1640,7 @@ struct Fox {
 		animationObjects = prepareAnimation(model);
 
 		// Create and compile our GLSL program from the shaders
-		programID = LoadShadersFromFile("../DesertJourney/shader/bot.vert", "../DesertJourney/shader/bot.frag");
+		programID = LoadShadersFromFile("../DesertJourney/shader/fox.vert", "../DesertJourney/shader/fox.frag");
 		if (programID == 0)
 		{
 			std::cerr << "Failed to load shaders." << std::endl;
@@ -1633,9 +1648,31 @@ struct Fox {
 
 		// Get a handle for GLSL variables
 		mvpMatrixID = glGetUniformLocation(programID, "MVP");
-		lightPositionID = glGetUniformLocation(programID, "lightPosition");
-		lightIntensityID = glGetUniformLocation(programID, "lightIntensity");
 		jointMatricesID = glGetUniformLocation(programID, "jointMatrices"); //for shader
+		modelMatrixID = glGetUniformLocation(programID, "model");
+		textureSamplerID = glGetUniformLocation(programID, "textureSampler");
+		sunDirectionID = glGetUniformLocation(programID, "sunDirection");
+		sunIntensityID = glGetUniformLocation(programID, "sunIntensity");
+		ambientLightID = glGetUniformLocation(programID, "ambientLight");
+		lightSpaceMatrixID = glGetUniformLocation(programID, "lightSpaceMatrix");
+		shadowMapID = glGetUniformLocation(programID, "shadowMap");
+		cameraPositionID = glGetUniformLocation(programID, "cameraPosition");
+		fogColorID = glGetUniformLocation(programID, "fogColor");
+		fogStartID = glGetUniformLocation(programID, "fogStart");
+		fogEndID = glGetUniformLocation(programID, "fogEnd");
+		dustHeightID = glGetUniformLocation(programID, "dustHeight");
+		emissiveColorID = glGetUniformLocation(programID, "emissiveColor");
+
+		// Fox texture 
+		const tinygltf::Image &image = model.images[0];
+		GLenum format = (image.component == 4) ? GL_RGBA : GL_RGB;
+		glGenTextures(1, &textureID);
+		glBindTexture(GL_TEXTURE_2D, textureID);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+		glTexImage2D(GL_TEXTURE_2D, 0, format, image.width, image.height, 0, format, GL_UNSIGNED_BYTE, image.image.data());
+		glGenerateMipmap(GL_TEXTURE_2D);
 	}
 
 	void bindMesh(std::vector<PrimitiveObject> &primitiveObjects,
@@ -1780,28 +1817,50 @@ struct Fox {
 		}
 	}
 
-	void render(glm::mat4 cameraMatrix) {
+	void render(glm::mat4 cameraMatrix, glm::mat4 lightSpaceMatrix, glm::mat4 modelMatrix) {
 		glUseProgram(programID);
 		
-		// Set camera
-		glm::mat4 mvp = cameraMatrix;
+		// Set camera + model
+		glm::mat4 mvp = cameraMatrix * modelMatrix;
 		glUniformMatrix4fv(mvpMatrixID, 1, GL_FALSE, &mvp[0][0]);
+		glUniformMatrix4fv(modelMatrixID, 1, GL_FALSE, &modelMatrix[0][0]);
 
 		// -----------------------------------------------------------------
 		// TODO: Set animation data for linear blend skinning in shader
 		// -----------------------------------------------------------------
-		const SkinObject &skin = skinObjects[0]; //1 skin
 		glUniformMatrix4fv(jointMatricesID, skinObjects[0].jointMatrices.size(), GL_FALSE, glm::value_ptr(skinObjects[0].jointMatrices[0]));// -----------------------------------------------------------------
 
 		// Set light data 
-		glUniform3fv(lightPositionID, 1, &lightPosition[0]);
-		glUniform3fv(lightIntensityID, 1, &lightIntensity[0]);
+		glUniform3fv(sunDirectionID, 1, &sunDirection[0]);
+		glUniform3fv(sunIntensityID, 1, &sunIntensity[0]);
+		glUniform3fv(ambientLightID, 1, &ambientLight[0]);
+
+		//fog data
+		glUniform3fv(cameraPositionID, 1, &eye_center[0]);
+		glUniform3fv(fogColorID, 1, &fogColor[0]);
+		glUniform1f(fogStartID, fogStart);
+		glUniform1f(fogEndID, fogEnd);
+		glUniform1f(dustHeightID, dustHeight);
+		glm::vec3 noGlow(0.0f);
+		glUniform3fv(emissiveColorID, 1, &noGlow[0]); // fox doesn't glow
+
+		//shadow data
+		glUniformMatrix4fv(lightSpaceMatrixID, 1, GL_FALSE, &lightSpaceMatrix[0][0]);
+		glActiveTexture(GL_TEXTURE2);
+		glBindTexture(GL_TEXTURE_2D, shadowDepth);
+		glUniform1i(shadowMapID, 2);
+
+		//fox texture
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, textureID);
+		glUniform1i(textureSamplerID, 0);
 
 		// Draw the GLTF model
 		drawModel(primitiveObjects, model);
 	}
 
 	void cleanup() {
+		glDeleteTextures(1, &textureID);
 		glDeleteProgram(programID);
 	}
 }; 
@@ -2018,8 +2077,8 @@ int main(void)
 			tree2.render(vp, lightSpaceMatrix, t.getModelMatrix());
 		}
 		foxPosition.y = duneHeight(foxPosition.x, foxPosition.z); 
-		glm::mat4 foxModel = glm::translate(glm::mat4(1.0f), foxPosition) * glm::scale(glm::mat4(1.0f), glm::vec3(foxScale));
-		fox.render(vp * foxModel);
+		glm::mat4 foxModel = glm::translate(glm::mat4(1.0f), foxPosition) * glm::rotate(glm::mat4(1.0f), foxFace, glm::vec3(0.0f, 1.0f, 0.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(foxScale));
+		fox.render(vp, lightSpaceMatrix, foxModel);
 
 		if (saveDepth) {
 			std::string filename = "shadow_depth.png";
