@@ -99,6 +99,10 @@ static float poolRadius = 20.0f;
 static float poolLevel = -3.0f;    // water height
 static float poolShore = 25.0f;    // width of slope
 
+//Fox
+static float foxScale = 0.01f;
+static glm::vec3 foxPosition(20.0f, 0.0f, 18.0f); //start
+
 //direction of camera view from polar and azimuth angles
 static glm::vec3 getViewDirection() {
 	return glm::vec3(cos(viewPolar) * cos(viewAzimuth), sin(viewPolar), cos(viewPolar) * sin(viewAzimuth));
@@ -1251,7 +1255,7 @@ static void generateChunk(int chunkX, int chunkZ, float chunkSize, std::vector<B
 	}
 }
 
-struct MyBot {
+struct Fox {
 	// Shader variable IDs
 	GLuint mvpMatrixID;
 	GLuint jointMatricesID;
@@ -1383,9 +1387,10 @@ struct MyBot {
 			// movs the vertices based on joints
 			std::vector<glm::mat4> localTransforms(model.nodes.size()); //make matrices
 			std::vector<glm::mat4> globalTransforms(model.nodes.size());
-			int root = 24; //(hips)
-			computeLocalNodeTransform(model, root, localTransforms); //find for T pose
-			computeGlobalNodeTransform(model, localTransforms, root, glm::mat4(1.0f), globalTransforms);
+			for (int root : model.scenes[0].nodes){ //start at root
+				computeLocalNodeTransform(model, root, localTransforms);
+				computeGlobalNodeTransform(model, localTransforms, root, glm::mat4(1.0f), globalTransforms);
+			}
 			for (int k = 0; k < skin.joints.size(); ++k) { //joint matrix for each joint
 				int nodeIndex = skin.joints[k];  
 				skinObject.globalJointTransforms[k] = globalTransforms[nodeIndex];
@@ -1483,13 +1488,7 @@ struct MyBot {
 		return animationObjects;
 	}
 
-	void updateAnimation(
-		const tinygltf::Model &model, 
-		const tinygltf::Animation &anim, 
-		const AnimationObject &animationObject, 
-		float time,
-		std::vector<glm::mat4> &nodeTransforms) 
-	{
+	void updateAnimation(const tinygltf::Model &model,  const tinygltf::Animation &anim,  const AnimationObject &animationObject, float time, std::vector<glm::vec3> &nodeT, std::vector<glm::quat> &nodeR, std::vector<glm::vec3> &nodeS){
 		// There are many channels so we have to accumulate the transforms 
 		for (const auto &channel : anim.channels) {
 			
@@ -1510,40 +1509,36 @@ struct MyBot {
 			// ----------------------------------------------------------
 			//same as skeleton
 			int keyframeIndex = findKeyframeIndex(times, animationTime);
+			int nextIndex = glm::min(keyframeIndex + 1, (int)times.size() - 1);
 			//int keyframeIndex = 0; //default to first keyframe
 
 			//lecture fromula = 𝐿_𝑖(𝑡) = (1 − 𝑡) 𝑃_𝑖 + 𝑡 𝑃_(𝑖+1)
 			//t = interepolatioon , 𝑃_𝑖 = val at t_0, 𝑃_(𝑖+1)= val at t_1
 			float t_0 = times[keyframeIndex]; //current keyfram time
-			float t_1 = times[keyframeIndex + 1]; //next keyframe time
-			float t = (animationTime - t_0)/(t_1 - t_0); //normalised time between t_0/ t_1
+			float t_1 = times[nextIndex]; //next keyframe time
+			float t = (t_1 > t_0) ? (animationTime - t_0)/(t_1 - t_0) : 0.0f;//normalised time between t_0/ t_1
 			const unsigned char *outputPtr = &outputBuffer.data[outputBufferView.byteOffset + outputAccessor.byteOffset];
-			const float *outputBuf = reinterpret_cast<const float*>(outputPtr);
-
 			// -----------------------------------------------------------
 			// TODO: Add interpolation for smooth animation
 			// -----------------------------------------------------------
 			if (channel.target_path == "translation") {
 				glm::vec3 translation0, translation1; //translation at t_0 and t_1
 				memcpy(&translation0, outputPtr + keyframeIndex * 3 * sizeof(float), 3 * sizeof(float));
-				memcpy(&translation1, outputPtr + (keyframeIndex + 1) * 3 * sizeof(float), 3 * sizeof(float));//copys buffer
+				memcpy(&translation1, outputPtr + nextIndex * 3 * sizeof(float), 3 * sizeof(float));//copys buffer
 				//𝐿_𝑖(𝑡) = (1 − 𝑡) 𝑃_𝑖 + 𝑡 𝑃_(𝑖+1)
-				glm::vec3 translation = float(1.0f - t) * translation0 + t * translation1; //linear interpolation 
-				nodeTransforms[targetNodeIndex] = glm::translate(nodeTransforms[targetNodeIndex], translation);
+				nodeT[targetNodeIndex] = float(1.0f - t) * translation0 + t * translation1; //linear interpolation (T only)
 			} else if (channel.target_path == "rotation") {
 				glm::quat rotation0, rotation1;
 				memcpy(&rotation0, outputPtr + keyframeIndex * 4 * sizeof(float), 4 * sizeof(float));
-				memcpy(&rotation1, outputPtr + (keyframeIndex + 1) * 4 * sizeof(float), 4 * sizeof(float));
-
-				glm::quat rotation = glm::normalize((1.0f - t) * rotation0 + t * rotation1); //sphere interpolation
-				nodeTransforms[targetNodeIndex] *= glm::mat4_cast(rotation);
+				memcpy(&rotation1, outputPtr + nextIndex * 4 * sizeof(float), 4 * sizeof(float));
+				if (glm::dot(rotation0, rotation1) < 0.0f) rotation1 = -rotation1; //q & -q = same rotation
+				nodeR[targetNodeIndex] = glm::normalize((1.0f - t) * rotation0 + t * rotation1);//sphere interpolation (R only)
 			} else if (channel.target_path == "scale") {
 				glm::vec3 scale0, scale1;
 				memcpy(&scale0, outputPtr + keyframeIndex * 3 * sizeof(float), 3 * sizeof(float));
-				memcpy(&scale1, outputPtr + (keyframeIndex + 1) * 3 * sizeof(float), 3 * sizeof(float));
-				glm::vec3 scale = float(1.0f - t) * scale0 + t * scale1; //linear interpolation 
-				nodeTransforms[targetNodeIndex] = glm::scale(nodeTransforms[targetNodeIndex], scale);
-			}
+				memcpy(&scale1, outputPtr + nextIndex * 3 * sizeof(float), 3 * sizeof(float));
+				nodeS[targetNodeIndex] = float(1.0f - t) * scale0 + t * scale1; //linear interpolation (S only)
+		}
 		}
 	}
 
@@ -1563,20 +1558,33 @@ struct MyBot {
 	}
 
 	void update(float time) { 
-
 		// -------------------------------------------------
 		// TODO: your code here 
 		// -------------------------------------------------
 		if (model.animations.size() > 0) {
         const tinygltf::Animation &animation = model.animations[0];
         const AnimationObject &animationObject = animationObjects[0];
-        std::vector<glm::mat4> nodeTransforms(model.nodes.size(), glm::mat4(1.0f));//animated local transforms
-        updateAnimation(model, animation, animationObject, time, nodeTransforms);
-        std::vector<glm::mat4> globalTransforms(model.nodes.size()); //animated global transforms
-        int root = 24;
-        computeGlobalNodeTransform(model, nodeTransforms, root, glm::mat4(1.0f), globalTransforms);
-        updateSkinning(globalTransforms); //get joint matrices from animated pose
-	}
+		//rest pose of every node(Translation Rotation Scale)
+		std::vector<glm::vec3> nodeT(model.nodes.size(), glm::vec3(0.0f));
+		std::vector<glm::quat> nodeR(model.nodes.size(), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+		std::vector<glm::vec3> nodeS(model.nodes.size(), glm::vec3(1.0f));
+		for (size_t i = 0; i < model.nodes.size(); i++) {
+			const tinygltf::Node &node = model.nodes[i];
+			if (node.translation.size() == 3) nodeT[i] = glm::vec3(node.translation[0], node.translation[1], node.translation[2]);
+			if (node.rotation.size() == 4) nodeR[i] = glm::quat(node.rotation[3], node.rotation[0], node.rotation[1], node.rotation[2]); // glm quat = (w,x,y,z); glTF = (x,y,z,w)
+			if (node.scale.size() == 3) nodeS[i] = glm::vec3(node.scale[0], node.scale[1], node.scale[2]);
+		}
+        updateAnimation(model, animation, animationObject, time, nodeT, nodeR, nodeS);
+        std::vector<glm::mat4> nodeTransforms(model.nodes.size()); //local transforms
+		for (size_t i = 0; i < model.nodes.size(); i++) {
+			nodeTransforms[i] = glm::translate(glm::mat4(1.0f), nodeT[i]) * glm::mat4_cast(nodeR[i]) * glm::scale(glm::mat4(1.0f), nodeS[i]);
+		}
+		std::vector<glm::mat4> globalTransforms(model.nodes.size());// global transforms
+		for (int root : model.scenes[0].nodes) {
+			computeGlobalNodeTransform(model, nodeTransforms, root, glm::mat4(1.0f), globalTransforms);
+		}
+		updateSkinning(globalTransforms); //get joint matrices
+		}
 	}
 
 	bool loadModel(tinygltf::Model &model, const char *filename) {
@@ -1603,7 +1611,7 @@ struct MyBot {
 
 	void initialize() {
 		// Modify your path if needed
-		if (!loadModel(model, "../DesertJourney/assets/model/bot/bot.gltf")) {
+		if (!loadModel(model, "../DesertJourney/assets/model/fox/Fox.gltf")) {
 			return;
 		}
 
@@ -1662,8 +1670,6 @@ struct MyBot {
 		for (size_t i = 0; i < mesh.primitives.size(); ++i) {
 
 			tinygltf::Primitive primitive = mesh.primitives[i];
-			tinygltf::Accessor indexAccessor = model.accessors[primitive.indices];
-
 			GLuint vao;
 			glGenVertexArrays(1, &vao);
 			glBindVertexArray(vao);
@@ -1732,8 +1738,7 @@ struct MyBot {
 		return primitiveObjects;
 	}
 
-	void drawMesh(const std::vector<PrimitiveObject> &primitiveObjects,
-				tinygltf::Model &model, tinygltf::Mesh &mesh) {
+	void drawMesh(const std::vector<PrimitiveObject> &primitiveObjects, tinygltf::Model &model, tinygltf::Mesh &mesh) {
 		
 		for (size_t i = 0; i < mesh.primitives.size(); ++i) 
 		{
@@ -1743,14 +1748,15 @@ struct MyBot {
 			glBindVertexArray(vao);
 
 			tinygltf::Primitive primitive = mesh.primitives[i];
-			tinygltf::Accessor indexAccessor = model.accessors[primitive.indices];
-
-			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, vbos.at(indexAccessor.bufferView));
-
-			glDrawElements(primitive.mode, indexAccessor.count,
-						indexAccessor.componentType,
-						BUFFER_OFFSET(indexAccessor.byteOffset));
-
+			if (primitive.indices >= 0){
+				tinygltf::Accessor indexAccessor = model.accessors[primitive.indices];
+				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, vbos.at(indexAccessor.bufferView));
+				glDrawElements(primitive.mode, indexAccessor.count, indexAccessor.componentType, BUFFER_OFFSET(indexAccessor.byteOffset));
+			} else {
+				// no index buffer (Fox) = draw the vertices in order
+				int vertexCount = model.accessors[primitive.attributes.at("POSITION")].count;
+				glDrawArrays(primitive.mode, 0, vertexCount);
+			}
 			glBindVertexArray(0);
 		}
 	}
@@ -1785,8 +1791,7 @@ struct MyBot {
 		// TODO: Set animation data for linear blend skinning in shader
 		// -----------------------------------------------------------------
 		const SkinObject &skin = skinObjects[0]; //1 skin
-		glUniformMatrix4fv(jointMatricesID, skinObjects[0].jointMatrices.size(), GL_FALSE, &skinObjects[0].jointMatrices[0][0][0]);
-		// -----------------------------------------------------------------
+		glUniformMatrix4fv(jointMatricesID, skinObjects[0].jointMatrices.size(), GL_FALSE, glm::value_ptr(skinObjects[0].jointMatrices[0]));// -----------------------------------------------------------------
 
 		// Set light data 
 		glUniform3fv(lightPositionID, 1, &lightPosition[0]);
@@ -1846,8 +1851,8 @@ int main(void)
 	glEnable(GL_CULL_FACE);
 
 	// Our 3D character
-	MyBot bot;
-	bot.initialize();
+	Fox fox;
+	fox.initialize();
 
 	//skybox init
 	Sky sky;
@@ -1932,7 +1937,7 @@ int main(void)
 
 		if (playAnimation) {
 			time += deltaTime * playbackSpeed;
-			bot.update(time);
+			fox.update(time);
 		}
 
 		// Rendering
@@ -2012,7 +2017,9 @@ int main(void)
 		for (ModelInstance &t : trees2) {
 			tree2.render(vp, lightSpaceMatrix, t.getModelMatrix());
 		}
-		bot.render(vp);
+		foxPosition.y = duneHeight(foxPosition.x, foxPosition.z); 
+		glm::mat4 foxModel = glm::translate(glm::mat4(1.0f), foxPosition) * glm::scale(glm::mat4(1.0f), glm::vec3(foxScale));
+		fox.render(vp * foxModel);
 
 		if (saveDepth) {
 			std::string filename = "shadow_depth.png";
@@ -2043,7 +2050,7 @@ int main(void)
 	while (!glfwWindowShouldClose(window));
 
 	// Clean up
-	bot.cleanup();
+	fox.cleanup();
 	sky.cleanup();
 	sand.cleanup();
 	pool.cleanup();
