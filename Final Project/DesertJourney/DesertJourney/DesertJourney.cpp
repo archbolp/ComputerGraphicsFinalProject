@@ -120,13 +120,14 @@ static int fbWidth = 0;
 static int fbHeight = 0;
 
 //Bloom
-static GLuint bloomFBO[2] = {0, 0};//half framebuffers for blur
+static GLuint bloomFBO[2] = {0, 0};//2half framebuffers for blur
 static GLuint bloomColor[2] = {0, 0}; //colour textures
 static int bloomWidth = 0;
 static int  bloomHeight = 0;
 static float bloomThreshold = 3.0f;
 static float bloomStrength = 0.5f; 
 static bool bloomOn = false; // B toggle
+static bool bloomOnly = false; //V toggle
 
 //direction of camera view from polar and azimuth angles
 static glm::vec3 getViewDirection() {
@@ -757,6 +758,8 @@ struct Building {
 	glm::vec3 emissiveColor = glm::vec3(0.0f); // 0 = normal else glows (beacon)
 	GLuint emissiveColorID;
 	GLuint skyColorID;
+	bool isRune = false; 
+	GLuint isRuneID;
 
 	void initialize(glm::vec3 position, glm::vec3 scale, float rotationAngle, glm::vec3 rotationAxis, GLuint textureID, GLuint programID, GLuint shadowProgramID) {	// Define scale of the building geometry
 		this->position = position;
@@ -850,6 +853,7 @@ struct Building {
 		dustHeightID = glGetUniformLocation(programID, "dustHeight");
 		emissiveColorID = glGetUniformLocation(programID, "emissiveColor");
 		skyColorID = glGetUniformLocation(programID, "skyColor");
+		isRuneID = glGetUniformLocation(programID, "isRune");
         // TODO: Load a texture 
 
         // TODO: Get a handle to texture sampler 
@@ -931,6 +935,7 @@ struct Building {
 		glUniform1f(fogEndID, fogEnd);
 		glUniform1f(dustHeightID, dustHeight);
 		glUniform3fv(emissiveColorID, 1, &emissiveColor[0]); // 0 for normal
+		glUniform1i(isRuneID, isRune ? 1 : 0); 
 		glUniform3fv(skyColorID, 1, &skyColor[0]);
 
 		//shadow data
@@ -1378,6 +1383,15 @@ static unsigned int chunkHash(int chunkX, int chunkZ) {
 	return ((unsigned int)chunkX * 73856093u) ^ ((unsigned int)chunkZ * 19349663u);
 }
 
+//places 1 BUILDING piece, rotates and levels it to right spot 
+static void addShrinePiece(std::vector<Building> &ruins, glm::vec3 base, float angle, glm::vec3 local, glm::vec3 half, GLuint texture, GLuint programID, GLuint shadowProgramID) {
+	glm::mat4 turn = glm::rotate(glm::mat4(1.0f), glm::radians(angle), glm::vec3(0, 1, 0));
+	glm::vec3 offset = glm::vec3(turn * glm::vec4(local.x, 0.0f, local.z, 1.0f)); 
+	ruins.emplace_back();
+	ruins.back().initialize(glm::vec3(base.x + offset.x, 0.0f, base.z + offset.z), half, angle, glm::vec3(0, 1, 0), texture, programID, shadowProgramID);
+	ruins.back().position.y = base.y + local.y; 
+}
+
 //random buil;ding placement in chunks (lab 2)
 static void generateChunk(int chunkX, int chunkZ, float chunkSize, std::vector<Building> &ruins, const std::vector<GLuint> &textures, GLuint programID, GLuint shadowProgramID) {
 	//possible vals random can choose 
@@ -1437,6 +1451,55 @@ static void generateChunk(int chunkX, int chunkZ, float chunkSize, std::vector<B
 		float rotationAngle = (float)(rand() % 360); // random turn
 		GLuint randomTexture = textures[rand() % textures.size()]; // random texture (Lab 2)
 		ruins.back().initialize(glm::vec3(x, scale.y, z), scale, rotationAngle, glm::vec3(0, 1, 0), randomTexture, programID, shadowProgramID);
+	}
+	srand(chunkHash(chunkX + 1000, chunkZ - 1000));
+	rand();
+	if (rand() % 6 == 0) {//spawn odds
+		float x = chunkX * chunkSize + 16 + (rand() % 32);
+		float z = chunkZ * chunkSize + 16 + (rand() % 32);
+		if (glm::length(glm::vec2(x, z) - poolCentre) > poolRadius + poolShore + 10.0f) { 
+			float s = ruinScale * 1.5;//bigger than other building 
+			float W = 1.5f * s;  
+			float D = 1.5f * s; 
+			float H = 2.5f * s;  
+			float T = 0.15f * s; 
+			glm::vec2 away = glm::normalize(glm::vec2(sunDirection.x, sunDirection.z)); 
+			float angle = glm::degrees(atan2(away.x, away.y)) + (float)(rand() % 41 - 20); //face away from sun
+			GLuint wallTexture = textures[rand() % textures.size()];
+			float r = W + 2.0f * T; 
+			float ground = duneHeight(x, z);
+			ground = glm::min(ground, duneHeight(x + r, z + r));
+			ground = glm::min(ground, duneHeight(x + r, z - r));
+			ground = glm::min(ground, duneHeight(x - r, z + r));
+			ground = glm::min(ground, duneHeight(x - r, z - r));
+			glm::vec3 base(x, ground - 0.3f, z);
+			addShrinePiece(ruins, base, angle, glm::vec3(0.0f, H * 0.5f, -D - T), glm::vec3(W + 2.0f * T, H * 0.5f, T), wallTexture, programID, shadowProgramID); // back 
+			addShrinePiece(ruins, base, angle, glm::vec3(-W - T, H * 0.5f, 0.0f), glm::vec3(T, H * 0.5f, D), wallTexture, programID, shadowProgramID);//left 
+			addShrinePiece(ruins, base, angle, glm::vec3(W + T, H * 0.5f, 0.0f), glm::vec3(T, H * 0.5f, D), wallTexture, programID, shadowProgramID);// right 
+			addShrinePiece(ruins, base, angle, glm::vec3(0.0f, H + T, -T), glm::vec3(W + 2.0f * T, T, D + T), wallTexture, programID, shadowProgramID);// roof
+
+			// runes
+			glm::vec3 runeColors[] = {glm::vec3(8.0f, 4.0f, 1.0f), glm::vec3(1.0f, 6.0f, 8.0f), glm::vec3(7.0f, 1.0f, 6.0f)}; 
+			int runeType = rand() % 3;
+			float runeZ = -D + 0.05f * s; 
+			float runeY = H * 0.5f;
+			std::vector<glm::vec3> barCentres, barSizes;
+			if (runeType == 0) { //line
+				barCentres.push_back(glm::vec3(0.0f, runeY, runeZ)); barSizes.push_back(glm::vec3(0.08f, 0.6f, 0.03f) * s);
+			} else if (runeType == 1) { //cross
+				barCentres.push_back(glm::vec3(0.0f, runeY, runeZ)); barSizes.push_back(glm::vec3(0.08f, 0.6f, 0.03f) * s);
+				barCentres.push_back(glm::vec3(0.0f, runeY + 0.15f * s, runeZ)); barSizes.push_back(glm::vec3(0.45f, 0.08f, 0.03f) * s);
+			} else { //arch
+				barCentres.push_back(glm::vec3(-0.35f * s, runeY, runeZ)); barSizes.push_back(glm::vec3(0.07f, 0.45f, 0.03f) * s);
+				barCentres.push_back(glm::vec3(0.35f * s, runeY, runeZ)); barSizes.push_back(glm::vec3(0.07f, 0.45f, 0.03f) * s);
+				barCentres.push_back(glm::vec3(0.0f, runeY + 0.45f * s, runeZ)); barSizes.push_back(glm::vec3(0.42f, 0.07f, 0.03f) * s);
+			}
+			for (size_t b = 0; b < barCentres.size(); b++) {
+				addShrinePiece(ruins, base, angle, barCentres[b], barSizes[b], wallTexture, programID, shadowProgramID);
+				ruins.back().emissiveColor = runeColors[runeType]; 
+				ruins.back().isRune = true; // tell box.frag
+			}
+		}
 	}
 }
 
@@ -2081,6 +2144,7 @@ int main(void)
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
 	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE); // For MacOS
 	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+	glfwWindowHint(GLFW_RESIZABLE, GL_FALSE); // fixed size
 
 	// Open a window and create its OpenGL context
 	window = glfwCreateWindow(windowWidth, windowHeight, "Desert Journey", NULL, NULL);
@@ -2310,7 +2374,8 @@ int main(void)
 		glBindFramebuffer(GL_FRAMEBUFFER, 0); 
 		glViewport(0, 0, screenWidth, screenHeight);
 		glClear(GL_COLOR_BUFFER_BIT);
-		screen.render(sceneColor, bloomColor[0]);
+		if (bloomOnly) screen.render(bloomColor[0]);
+		else screen.render(sceneColor, bloomColor[0]);
 
 		if (saveDepth) {
 			std::string filename = "shadow_depth.png";
@@ -2410,6 +2475,11 @@ static void key_callback(GLFWwindow *window, int key, int scancode, int action, 
 		if (key == GLFW_KEY_B && action == GLFW_PRESS)
 	{
 		bloomOn = !bloomOn; // bloom on/off
+	}
+
+	if (key == GLFW_KEY_V && action == GLFW_PRESS)
+	{
+		bloomOnly = !bloomOnly; //only bloom
 	}
 
 	if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)

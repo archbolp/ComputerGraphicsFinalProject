@@ -17,6 +17,7 @@ uniform float fogStart;
 uniform float fogEnd;
 uniform vec3 emissiveColor;
 uniform sampler2D textureSampler;
+uniform int isRune; //yes = 1
 uniform vec3 skyColor;
 
 
@@ -82,8 +83,12 @@ void main()
     float dustAmount = distanceAmount * mix(1.0, heightAmount, 1.0 - distanceAmount); //full at edge
     finalColor = mix(finalColor, screenToLight(fogColor), dustAmount);
 	if (emissiveColor != vec3(0.0)) {
-		float beamHeight = clamp((worldPosition.y - cameraPosition.y)/160.0, 0.0, 1.0); // 0 at eye level, 1 at top
-		finalColor = screenToLight(mix(emissiveColor, skyColor, 0.8 * beamHeight));//more haze at top 
+		if (isRune == 1) {
+			finalColor = mix(emissiveColor, screenToLight(fogColor), dustAmount);
+		} else {//beacon
+			float beamHeight = clamp((worldPosition.y - cameraPosition.y)/160.0, 0.0, 1.0); // 0 at eye level, 1 at top
+			finalColor = screenToLight(mix(emissiveColor, skyColor, 0.8 * beamHeight));//more haze at top 
 		}
 	}
+}
  
