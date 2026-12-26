@@ -8,7 +8,8 @@ uniform float fogStart;
 uniform float fogEnd;
 uniform float dustHeight;
 
-out vec3 finalColor;
+layout(location = 0) out vec3 finalColor;
+layout(location = 1) out vec4 sceneNormal;
 
 vec3 screenToLight(vec3 screenColor) { //for post processing, og ligth vals 
     vec3 t = pow(min(screenColor, vec3(0.999)), vec3(2.2)); // undo gamma 
@@ -28,4 +29,5 @@ void main() {
 	float dustAmount = distanceAmount * mix(1.0, heightAmount, 1.0 - distanceAmount);
 	finalColor = mix(finalColor, fogColor, dustAmount);
 	finalColor = screenToLight(finalColor);
+	sceneNormal = vec4(0.0, 1.0, 0.0, 1.0); // mirror (1)
 }

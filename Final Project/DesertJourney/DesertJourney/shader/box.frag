@@ -25,7 +25,9 @@ uniform vec3 skyColor;
 uniform mat4 lightSpaceMatrix;
 uniform sampler2D shadowMap;
 
-out vec3 finalColor;
+//output
+layout(location = 0) out vec3 finalColor;
+layout(location = 1) out vec4 sceneNormal;
 
 const float pi = 2 * acos(0); // more accurate than 3.14
 
@@ -90,5 +92,6 @@ void main()
 			finalColor = screenToLight(mix(emissiveColor, skyColor, 0.8 * beamHeight));//more haze at top 
 		}
 	}
+	sceneNormal = vec4(N, 0.0); // 0 = diffuse surface
 }
  

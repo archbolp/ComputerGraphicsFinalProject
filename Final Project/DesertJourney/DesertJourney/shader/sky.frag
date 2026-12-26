@@ -4,7 +4,8 @@ in vec2 uv;
 
 uniform sampler2D textureSampler;
 
-out vec4 fragColor;
+layout(location = 0) out vec4 fragColor;
+layout(location = 1) out vec4 sceneNormal;
 
 vec3 screenToLight(vec3 screenColor) { //for post processing, og ligth vals 
     vec3 t = pow(min(screenColor, vec3(0.92)), vec3(2.2)); // undo gamma 
@@ -14,4 +15,5 @@ vec3 screenToLight(vec3 screenColor) { //for post processing, og ligth vals
 void main()
 {
     fragColor = vec4(screenToLight(texture(textureSampler, uv).rgb), 1.0); // sky picture -> light value (post.frag turns it back)
+    sceneNormal = vec4(0.0); //no normal
 } 

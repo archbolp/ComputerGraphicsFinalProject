@@ -129,6 +129,9 @@ static float bloomStrength = 0.5f;
 static bool bloomOn = false; // B toggle
 static bool bloomOnly = false; //V toggle
 
+//Ambient Occlusion
+static GLuint sceneNormal = 0; //0 = diffuse, 1= mirror
+
 //direction of camera view from polar and azimuth angles
 static glm::vec3 getViewDirection() {
 	return glm::vec3(cos(viewPolar) * cos(viewAzimuth), sin(viewPolar), cos(viewPolar) * sin(viewAzimuth));
@@ -276,8 +279,10 @@ static void makeFBO() {
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
+// hidden image drawn into normals
 static void makeSceneFBO() {
 	glfwGetFramebufferSize(window, &fbWidth, &fbHeight); //screen size
+	//colour
 	glGenTextures(1, &sceneColor);
 	glBindTexture(GL_TEXTURE_2D, sceneColor); 
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, fbWidth, fbHeight, 0, GL_RGBA, GL_FLOAT, NULL); 
@@ -285,13 +290,30 @@ static void makeSceneFBO() {
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); 
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	glGenRenderbuffers(1, &sceneDepth); //depth buffer 
-	glBindRenderbuffer(GL_RENDERBUFFER, sceneDepth);
-	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, fbWidth, fbHeight); //storage
-	glGenFramebuffers(1, &sceneFBO);//new framebuffer
+	//normal
+	glGenTextures(1, &sceneNormal);
+	glBindTexture(GL_TEXTURE_2D, sceneNormal);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, fbWidth, fbHeight, 0, GL_RGBA, GL_FLOAT, NULL); //storage
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	//depth 
+	glGenTextures(1, &sceneDepth);
+	glBindTexture(GL_TEXTURE_2D, sceneDepth);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, fbWidth, fbHeight, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL); //storage
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+	glGenFramebuffers(1, &sceneFBO);
 	glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO);//bind to fbo
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sceneColor, 0);//attach colour
-	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, sceneDepth);//attach depth
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sceneColor, 0);  //colour (0)
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, sceneNormal, 0); //normals (1)
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, sceneDepth, 0);   //depth
+	GLenum attachments[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+	glDrawBuffers(2, attachments); //draw to both
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
@@ -2430,7 +2452,8 @@ int main(void)
 	screen.cleanup();
 	glDeleteFramebuffers(1, &sceneFBO);
 	glDeleteTextures(1, &sceneColor);
-	glDeleteRenderbuffers(1, &sceneDepth);
+	glDeleteTextures(1, &sceneDepth);
+	glDeleteTextures(1, &sceneNormal);
 	bright.cleanup();
 	blur.cleanup();
 	glDeleteFramebuffers(2, bloomFBO);
