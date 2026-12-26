@@ -26,3 +26,15 @@ target_link_libraries(DesertJourney
 	glfw
 	glad
 )
+
+#ray tracer OpenMP
+if(APPLE)
+    set(LIBOMP_PREFIX "/opt/homebrew/opt/libomp")
+    set(OpenMP_C_FLAGS "-Xpreprocessor -fopenmp -I${LIBOMP_PREFIX}/include")
+    set(OpenMP_CXX_FLAGS "-Xpreprocessor -fopenmp -I${LIBOMP_PREFIX}/include")
+    set(OpenMP_C_LIB_NAMES "omp")
+    set(OpenMP_CXX_LIB_NAMES "omp")
+    set(OpenMP_omp_LIBRARY "${LIBOMP_PREFIX}/lib/libomp.dylib")
+endif()
+find_package(OpenMP REQUIRED)
+target_link_libraries(DesertJourney OpenMP::OpenMP_CXX)

@@ -25,6 +25,7 @@
 
 #include <map>
 #include <cstdlib>
+#include <omp.h> //OPENMP
 
 #define BUFFER_OFFSET(i) ((char *)NULL + (i))
 
@@ -2301,6 +2302,12 @@ struct Fox {
 
 int main(void)
 {
+	// TEST: OpenMP threads (remove after)
+	#pragma omp parallel
+	{
+		#pragma omp critical
+		std::cout << "thread " << omp_get_thread_num() << " of " << omp_get_num_threads() << std::endl;
+	}
 	// Initialise GLFW
 	if (!glfwInit())
 	{
