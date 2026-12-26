@@ -10,6 +10,7 @@ uniform float dustHeight;
 
 layout(location = 0) out vec3 finalColor;
 layout(location = 1) out vec4 sceneNormal;
+layout(location = 2) out vec3 sceneAmbient;
 
 vec3 screenToLight(vec3 screenColor) { //for post processing, og ligth vals 
     vec3 t = pow(min(screenColor, vec3(0.999)), vec3(2.2)); // undo gamma 
@@ -30,4 +31,5 @@ void main() {
 	finalColor = mix(finalColor, fogColor, dustAmount);
 	finalColor = screenToLight(finalColor);
 	sceneNormal = vec4(0.0, 1.0, 0.0, 1.0); // mirror (1)
+	sceneAmbient = vec3(0.0); //no AO for beacon/ruins
 }

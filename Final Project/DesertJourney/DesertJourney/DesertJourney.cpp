@@ -70,8 +70,8 @@ static bool pauseTime = false;   // T to toggle on off
 
 //Shadows
 static glm::vec3 lightUp(0, 0, 1);
-static int shadowMapWidth = 4096; //fixed res (larger map for endless project) //2048
-static int shadowMapHeight = 4096; //2048
+static int shadowMapWidth = 3072; //fixed res (larger map for endless project) //2048
+static int shadowMapHeight = 3072; //2048
 static GLuint FBO = 0; //Framebuffer ID 
 static GLuint shadowDepth = 0; //dpepth texture ID 
 static float shadowSize = 30.0f; // shadow around the camera (each side) //30
@@ -130,7 +130,17 @@ static bool bloomOn = false; // B toggle
 static bool bloomOnly = false; //V toggle
 
 //Ambient Occlusion
-static GLuint sceneNormal = 0; //0 = diffuse, 1= mirror
+static GLuint sceneNormal = 0;//0 = diffuse, 1= mirror
+static GLuint occlusionFBO[2] = {0, 0};//2half framebuffers for blur
+static GLuint occlusionColor[2] = {0, 0};//tex 1 = open 0 = closed
+static int occlusionWidth = 0;
+static int occlusionHeight = 0;
+static float occlusionRadius = 1.5f;//1.0f
+static float occlusionBias = 0.05f;//offset (for flat surfaces)
+static bool occlusionOnly = false;
+static GLuint sceneAmbient = 0;//sky
+static bool occlusionOn = true; //O toggle
+static float occlusionStrength = 1.5f;//1.0f
 
 //direction of camera view from polar and azimuth angles
 static glm::vec3 getViewDirection() {
@@ -298,6 +308,14 @@ static void makeSceneFBO() {
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	//ambient
+	glGenTextures(1, &sceneAmbient);
+	glBindTexture(GL_TEXTURE_2D, sceneAmbient);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, fbWidth, fbHeight, 0, GL_RGBA, GL_FLOAT, NULL);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	//depth 
 	glGenTextures(1, &sceneDepth);
 	glBindTexture(GL_TEXTURE_2D, sceneDepth);
@@ -309,17 +327,18 @@ static void makeSceneFBO() {
 
 	glGenFramebuffers(1, &sceneFBO);
 	glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO);//bind to fbo
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sceneColor, 0);  //colour (0)
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sceneColor, 0);//colour (0)
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, sceneNormal, 0); //normals (1)
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, sceneDepth, 0);   //depth
-	GLenum attachments[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
-	glDrawBuffers(2, attachments); //draw to both
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D, sceneAmbient, 0);//ambient (2)
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, sceneDepth, 0);//depth
+	GLenum attachments[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
+	glDrawBuffers(3, attachments); //draw to both
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 static void makeBloomFBO() { //2 half textures +buffers, image bounces between them
-	bloomWidth = fbWidth / 2;
-	bloomHeight = fbHeight / 2;
+	bloomWidth = fbWidth/2;
+	bloomHeight = fbHeight/2;
 	for (int i = 0; i < 2; i++) {
 		glGenTextures(1, &bloomColor[i]); // colour texture
 		glBindTexture(GL_TEXTURE_2D, bloomColor[i]);
@@ -331,6 +350,25 @@ static void makeBloomFBO() { //2 half textures +buffers, image bounces between t
 		glGenFramebuffers(1, &bloomFBO[i]); // new framebuffer
 		glBindFramebuffer(GL_FRAMEBUFFER, bloomFBO[i]);
 		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, bloomColor[i], 0); //attach colour
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+//2 half textures +buffers AO blur
+static void makeOcclusionFBO() {
+	occlusionWidth = fbWidth/2;
+	occlusionHeight = fbHeight/2;
+	for (int i = 0; i < 2; i++) {
+		glGenTextures(1, &occlusionColor[i]);
+		glBindTexture(GL_TEXTURE_2D, occlusionColor[i]);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, occlusionWidth, occlusionHeight, 0, GL_RED, GL_FLOAT, NULL); //one per pixel
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glGenFramebuffers(1, &occlusionFBO[i]);
+		glBindFramebuffer(GL_FRAMEBUFFER, occlusionFBO[i]);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, occlusionColor[i], 0);
 	}
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
@@ -1342,7 +1380,11 @@ struct Screen { //full screen, finished scene is drawn on
 	GLuint thresholdID = 0;
 	GLuint bloomStrengthID = 0;
 	GLuint horizontalID = 0;
-	int horizontal = 0;//blur direction 1 = left
+	GLuint ambientTextureID = 0;
+	GLuint occlusionTextureID = 0;
+	GLuint occlusionStrengthID = 0;
+	GLuint showOcclusionID = 0;
+	int horizontal = 0;//blur direction 1 = left-right
 
 	void initialize(const char *fragmentShaderPath) {
 		glGenVertexArrays(1, &vertexArrayID); //create array
@@ -1363,10 +1405,14 @@ struct Screen { //full screen, finished scene is drawn on
 		thresholdID = glGetUniformLocation(programID, "threshold");
 		bloomStrengthID = glGetUniformLocation(programID, "bloomStrength");
 		horizontalID = glGetUniformLocation(programID, "horizontal");
+		ambientTextureID = glGetUniformLocation(programID, "ambientTexture");
+		occlusionTextureID = glGetUniformLocation(programID, "occlusionTexture");
+		occlusionStrengthID = glGetUniformLocation(programID, "occlusionStrength");
+		showOcclusionID = glGetUniformLocation(programID, "showOcclusion");
 		glBindVertexArray(0);
 	}
 
-	void render(GLuint sceneTexture, GLuint bloomTexture = 0) {
+		void render(GLuint sceneTexture, GLuint bloomTexture = 0, GLuint ambientTexture = 0, GLuint occlusionTexture = 0) {
 		glDisable(GL_DEPTH_TEST); // flat square, no depth needed
 		glUseProgram(programID);
 		glBindVertexArray(vertexArrayID);
@@ -1379,12 +1425,27 @@ struct Screen { //full screen, finished scene is drawn on
 		glActiveTexture(GL_TEXTURE0); //rendered scene
 		glBindTexture(GL_TEXTURE_2D, sceneTexture);
 		glUniform1i(sceneTextureID, 0);
-		glActiveTexture(GL_TEXTURE1);
-		glBindTexture(GL_TEXTURE_2D, bloomTexture);
-		glUniform1i(bloomTextureID, 1);
+		if (bloomTexture != 0) { 
+			glActiveTexture(GL_TEXTURE1);
+			glBindTexture(GL_TEXTURE_2D, bloomTexture);
+			glUniform1i(bloomTextureID, 1);
+		}
+		if (ambientTexture != 0) {
+			glActiveTexture(GL_TEXTURE3);
+			glBindTexture(GL_TEXTURE_2D, ambientTexture);
+			glUniform1i(ambientTextureID, 3);
+		}
+		if (occlusionTexture != 0) { 
+			glActiveTexture(GL_TEXTURE4);
+			glBindTexture(GL_TEXTURE_2D, occlusionTexture);
+			glUniform1i(occlusionTextureID, 4);
+		}
 		glUniform1f(thresholdID, bloomThreshold);// bright.frag
 		glUniform1f(bloomStrengthID, bloomOn ? bloomStrength : 0.0f); // post.frag
 		glUniform1i(horizontalID, horizontal); // blur.frag
+		glUniform1f(occlusionStrengthID, occlusionOn ? occlusionStrength : 0.0f); //post.frag (off)
+		glUniform1i(showOcclusionID, occlusionOnly ? 1 : 0);//toggle I
+
 		glDrawArrays(GL_TRIANGLES, 0, 6); // draw 
 		glDisableVertexAttribArray(0);
 		glDisableVertexAttribArray(2);
@@ -1397,6 +1458,91 @@ struct Screen { //full screen, finished scene is drawn on
 		glDeleteBuffers(1, &uvBufferID);
 		glDeleteVertexArrays(1, &vertexArrayID);
 		glDeleteProgram(programID);
+	}
+};
+
+// runs AO pass, runs shader on every frame
+struct AmbientOcclusion {
+	Screen quad;
+	std::vector<glm::vec3> kernel; //test directions (16)
+	GLuint noiseTexture = 0;//random directions
+	GLuint depthTextureID;
+	GLuint normalTextureID;
+	GLuint noiseTextureID;
+	GLuint kernelID;
+	GLuint projectionID;
+	GLuint inverseProjectionID;
+	GLuint viewID;
+	GLuint noiseScaleID;
+	GLuint radiusID;
+	GLuint biasID;
+
+	void initialize() {
+		quad.initialize("../DesertJourney/shader/ambientOcclusion.frag"); //shader
+		srand(7); //fixed seed = same kernel
+		for (int i = 0; i < 16; i++) { //kernel
+			glm::vec3 s(rand()/(float)RAND_MAX * 2.0f - 1.0f, rand()/(float)RAND_MAX * 2.0f - 1.0f, rand()/(float)RAND_MAX);
+			s = glm::normalize(s) * (rand()/(float)RAND_MAX); //length
+			float scale = (float)i/16.0f;
+			s *= glm::mix(0.1f, 1.0f, scale * scale);// more near surface
+			kernel.push_back(s);
+		}
+		std::vector<glm::vec3> noise; //rotations around normal (z = 0) (for blur & fix stripe issue)
+		for (int i = 0; i < 16; i++) {
+			noise.push_back(glm::vec3(rand()/(float)RAND_MAX * 2.0f - 1.0f, rand()/(float)RAND_MAX * 2.0f - 1.0f, 0.0f));
+		}
+		glGenTextures(1, &noiseTexture);
+		glBindTexture(GL_TEXTURE_2D, noiseTexture);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, 4, 4, 0, GL_RGB, GL_FLOAT, &noise[0]);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+		GLuint p = quad.programID;
+		depthTextureID = glGetUniformLocation(p, "depthTexture");
+		normalTextureID = glGetUniformLocation(p, "normalTexture");
+		noiseTextureID = glGetUniformLocation(p, "noiseTexture");
+		kernelID = glGetUniformLocation(p, "kernel");
+		projectionID = glGetUniformLocation(p, "projection");
+		inverseProjectionID = glGetUniformLocation(p, "inverseProjection");
+		viewID = glGetUniformLocation(p, "view");
+		noiseScaleID = glGetUniformLocation(p, "noiseScale");
+		radiusID = glGetUniformLocation(p, "radius");
+		biasID = glGetUniformLocation(p, "bias");
+	}
+
+	void render(glm::mat4 projectionMatrix, glm::mat4 viewMatrix) { //runs frames
+		glDisable(GL_DEPTH_TEST);
+		glUseProgram(quad.programID);
+		glm::mat4 inverseProjection = glm::inverse(projectionMatrix);
+		glm::vec2 noiseScale(occlusionWidth/4.0f, occlusionHeight/4.0f);//how much to use noise on image
+		glUniformMatrix4fv(projectionID, 1, GL_FALSE, &projectionMatrix[0][0]);
+		glUniformMatrix4fv(inverseProjectionID, 1, GL_FALSE, &inverseProjection[0][0]);
+		glUniformMatrix4fv(viewID, 1, GL_FALSE, &viewMatrix[0][0]);
+		glUniform3fv(kernelID, 16, &kernel[0][0]);//kernell (16directions)
+		glUniform2fv(noiseScaleID, 1, &noiseScale[0]);//dome size (half circle)
+		glUniform1f(radiusID, occlusionRadius);//for flat
+		glUniform1f(biasID, occlusionBias);
+		glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, sceneDepth);   glUniform1i(depthTextureID, 0);//dist
+		glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, sceneNormal);  glUniform1i(normalTextureID, 1);//face
+		glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, noiseTexture); glUniform1i(noiseTextureID, 2);//rotations random
+		glBindVertexArray(quad.vertexArrayID); 
+		glEnableVertexAttribArray(0);
+		glBindBuffer(GL_ARRAY_BUFFER, quad.vertexBufferID);
+		glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, (void*)0);
+		glEnableVertexAttribArray(2);
+		glBindBuffer(GL_ARRAY_BUFFER, quad.uvBufferID);
+		glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 0, (void*)0);
+		glDrawArrays(GL_TRIANGLES, 0, 6);
+		glDisableVertexAttribArray(0);
+		glDisableVertexAttribArray(2);
+		glBindVertexArray(0);
+		glEnable(GL_DEPTH_TEST);
+	}
+
+	void cleanup() {
+		glDeleteTextures(1, &noiseTexture);
+		quad.cleanup();
 	}
 };
 
@@ -2177,6 +2323,7 @@ int main(void)
 		return -1;
 	}
 	glfwMakeContextCurrent(window);
+	glfwSwapInterval(1);
 
 	// Ensure we can capture the escape key being pressed below
 	glfwSetInputMode(window, GLFW_STICKY_KEYS, GL_TRUE);
@@ -2193,6 +2340,7 @@ int main(void)
 	makeFBO();
 	makeSceneFBO();
 	makeBloomFBO();
+	makeOcclusionFBO();
 
 
 	// Background
@@ -2269,6 +2417,10 @@ int main(void)
 	Pool pool; 
 	pool.initialize();
 	Screen screen;
+	AmbientOcclusion ambientOcclusion;
+	ambientOcclusion.initialize();
+	Screen occlusionBlur;
+	occlusionBlur.initialize("../DesertJourney/shader/occlusionBlur.frag");
 	Screen bright;
 	bright.initialize("../DesertJourney/shader/bright.frag");
 	Screen blur;
@@ -2379,6 +2531,13 @@ int main(void)
 		}
 		fox.render(vp, lightSpaceMatrix, foxModel);
 
+		//AO (enclosed pixel)
+		glViewport(0, 0, occlusionWidth, occlusionHeight);
+		glBindFramebuffer(GL_FRAMEBUFFER, occlusionFBO[0]);
+		ambientOcclusion.render(projectionMatrix, viewMatrix);
+		glBindFramebuffer(GL_FRAMEBUFFER, occlusionFBO[1]);
+		occlusionBlur.render(occlusionColor[0]);// smoothing
+
 		//bloom 
 		glViewport(0, 0, bloomWidth, bloomHeight);
 		glBindFramebuffer(GL_FRAMEBUFFER, bloomFBO[0]);
@@ -2397,7 +2556,7 @@ int main(void)
 		glViewport(0, 0, screenWidth, screenHeight);
 		glClear(GL_COLOR_BUFFER_BIT);
 		if (bloomOnly) screen.render(bloomColor[0]);
-		else screen.render(sceneColor, bloomColor[0]);
+		else screen.render(sceneColor, bloomColor[0], sceneAmbient, occlusionColor[1]);
 
 		if (saveDepth) {
 			std::string filename = "shadow_depth.png";
@@ -2454,6 +2613,11 @@ int main(void)
 	glDeleteTextures(1, &sceneColor);
 	glDeleteTextures(1, &sceneDepth);
 	glDeleteTextures(1, &sceneNormal);
+	ambientOcclusion.cleanup();
+	glDeleteFramebuffers(2, occlusionFBO);
+	glDeleteTextures(2, occlusionColor);
+	occlusionBlur.cleanup();
+	glDeleteTextures(1, &sceneAmbient);
 	bright.cleanup();
 	blur.cleanup();
 	glDeleteFramebuffers(2, bloomFBO);
@@ -2503,6 +2667,16 @@ static void key_callback(GLFWwindow *window, int key, int scancode, int action, 
 	if (key == GLFW_KEY_V && action == GLFW_PRESS)
 	{
 		bloomOnly = !bloomOnly; //only bloom
+	}
+
+	if (key == GLFW_KEY_I && action == GLFW_PRESS)
+	{
+		occlusionOnly = !occlusionOnly; // onlyAO
+	}
+
+	if (key == GLFW_KEY_O && action == GLFW_PRESS)
+	{
+		occlusionOn = !occlusionOn; // AO on/off
 	}
 
 	if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)

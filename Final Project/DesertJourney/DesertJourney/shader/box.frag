@@ -28,6 +28,7 @@ uniform sampler2D shadowMap;
 //output
 layout(location = 0) out vec3 finalColor;
 layout(location = 1) out vec4 sceneNormal;
+layout(location = 2) out vec3 sceneAmbient;
 
 const float pi = 2 * acos(0); // more accurate than 3.14
 
@@ -84,7 +85,9 @@ void main()
     float heightAmount = exp(-max(worldPosition.y - dustHeight, 0.0) * 0.15); // less above dustheight
     float dustAmount = distanceAmount * mix(1.0, heightAmount, 1.0 - distanceAmount); //full at edge
     finalColor = mix(finalColor, screenToLight(fogColor), dustAmount);
+	sceneAmbient = P_d * ambientLight * (1.0 - dustAmount); 
 	if (emissiveColor != vec3(0.0)) {
+		sceneAmbient = vec3(0.0); //no AO for beacon/ruins
 		if (isRune == 1) {
 			finalColor = mix(emissiveColor, screenToLight(fogColor), dustAmount);
 		} else {//beacon

@@ -20,6 +20,7 @@ uniform sampler2D shadowMap;
 
 layout(location = 0) out vec3 finalColor;
 layout(location = 1) out vec4 sceneNormal;
+layout(location = 2) out vec3 sceneAmbient;
 
 const float pi = 2 * acos(0);
 
@@ -71,4 +72,5 @@ void main()
     float dustAmount = distanceAmount * mix(1.0, heightAmount, 1.0 - distanceAmount); //full at edge
     finalColor = mix(finalColor, screenToLight(fogColor), dustAmount);
     sceneNormal = vec4(N, 0.0);//difuse
+    sceneAmbient = P_d * ambientLight * (1.0 - dustAmount);
 }
