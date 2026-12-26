@@ -112,6 +112,22 @@ static float foxScale = 0.01f;
 static glm::vec3 foxPosition(20.0f, 0.0f, 18.0f); //start
 static float foxFace = 0.0f;//direction fox faces
 
+//screen framebuffer
+static GLuint sceneFBO = 0;//image
+static GLuint sceneColor = 0;// >1 for bloom
+static GLuint sceneDepth = 0; 
+static int fbWidth = 0;
+static int fbHeight = 0;
+
+//Bloom
+static GLuint bloomFBO[2] = {0, 0};//half framebuffers for blur
+static GLuint bloomColor[2] = {0, 0}; //colour textures
+static int bloomWidth = 0;
+static int  bloomHeight = 0;
+static float bloomThreshold = 3.0f;
+static float bloomStrength = 0.5f; 
+static bool bloomOn = false; // B toggle
+
 //direction of camera view from polar and azimuth angles
 static glm::vec3 getViewDirection() {
 	return glm::vec3(cos(viewPolar) * cos(viewAzimuth), sin(viewPolar), cos(viewPolar) * sin(viewAzimuth));
@@ -129,6 +145,16 @@ static float duneHeight(float x, float z) {
 	h = glm::mix(poolLevel - 1.0f, h, basin); //sum of sine vals
 	return h;
 };
+
+static void updateSun(float deltaTime) {
+	if (!pauseTime) {
+		timeOfDay = fmod(timeOfDay + daySpeed * deltaTime, 24.0f); //update clock
+	}
+	float angle = (timeOfDay - 6.0f) / 24.0f * 2.0f * M_PI; //0 = sunrise, pi = sunset
+	glm::vec3 toSun(cos(angle), sin(angle), 0.0f);
+	toSun = glm::vec3(toSun.x, toSun.y * cos(sunTilt), toSun.y * sin(sunTilt)); // tilt towards +z
+	sunDirection = -glm::normalize(toSun); //light direction
+}
 
 static void updateCamera(float deltaTime) {
 	if (freeCam) { // free cam
@@ -246,6 +272,43 @@ static void makeFBO() {
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadowDepth, 0); //attach texture to fbo
 	glDrawBuffer(GL_NONE); //no colour
 	glReadBuffer(GL_NONE);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+static void makeSceneFBO() {
+	glfwGetFramebufferSize(window, &fbWidth, &fbHeight); //screen size
+	glGenTextures(1, &sceneColor);
+	glBindTexture(GL_TEXTURE_2D, sceneColor); 
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, fbWidth, fbHeight, 0, GL_RGBA, GL_FLOAT, NULL); 
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); 
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glGenRenderbuffers(1, &sceneDepth); //depth buffer 
+	glBindRenderbuffer(GL_RENDERBUFFER, sceneDepth);
+	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, fbWidth, fbHeight); //storage
+	glGenFramebuffers(1, &sceneFBO);//new framebuffer
+	glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO);//bind to fbo
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sceneColor, 0);//attach colour
+	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, sceneDepth);//attach depth
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+static void makeBloomFBO() { //2 half textures +buffers, image bounces between them
+	bloomWidth = fbWidth / 2;
+	bloomHeight = fbHeight / 2;
+	for (int i = 0; i < 2; i++) {
+		glGenTextures(1, &bloomColor[i]); // colour texture
+		glBindTexture(GL_TEXTURE_2D, bloomColor[i]);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, bloomWidth, bloomHeight, 0, GL_RGBA, GL_FLOAT, NULL); //storage
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glGenFramebuffers(1, &bloomFBO[i]); // new framebuffer
+		glBindFramebuffer(GL_FRAMEBUFFER, bloomFBO[i]);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, bloomColor[i], 0); //attach colour
+	}
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
@@ -1223,6 +1286,93 @@ struct Pool {
 	}
 };
 
+struct Screen { //full screen, finished scene is drawn on
+
+	GLfloat vertex_buffer_data[12] = { //covers full screen
+		-1.0f, -1.0f,
+		 1.0f, -1.0f,
+		 1.0f,  1.0f,
+		-1.0f, -1.0f,
+		 1.0f,  1.0f,
+		-1.0f,  1.0f,
+	};
+
+	GLfloat uv_buffer_data[12] = {
+		0.0f, 0.0f,
+		1.0f, 0.0f,
+		1.0f, 1.0f,
+		0.0f, 0.0f,
+		1.0f, 1.0f,
+		0.0f, 1.0f,
+	};
+
+	GLuint vertexArrayID = 0;
+	GLuint vertexBufferID = 0;
+	GLuint uvBufferID = 0;
+	GLuint programID = 0;
+	GLuint sceneTextureID = 0;
+	GLuint bloomTextureID = 0;
+	GLuint thresholdID = 0;
+	GLuint bloomStrengthID = 0;
+	GLuint horizontalID = 0;
+	int horizontal = 0;//blur direction 1 = left
+
+	void initialize(const char *fragmentShaderPath) {
+		glGenVertexArrays(1, &vertexArrayID); //create array
+		glBindVertexArray(vertexArrayID);
+		glGenBuffers(1, &vertexBufferID); //buffer
+		glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
+		glBufferData(GL_ARRAY_BUFFER, sizeof(vertex_buffer_data), vertex_buffer_data, GL_STATIC_DRAW);
+		glGenBuffers(1, &uvBufferID); //UV buffer
+		glBindBuffer(GL_ARRAY_BUFFER, uvBufferID);
+		glBufferData(GL_ARRAY_BUFFER, sizeof(uv_buffer_data), uv_buffer_data, GL_STATIC_DRAW);
+
+		programID = LoadShadersFromFile("../DesertJourney/shader/post.vert", fragmentShaderPath);
+		if (programID == 0) {
+			std::cerr << "Failed to load post processing shaders." << std::endl;
+		}
+		sceneTextureID = glGetUniformLocation(programID, "sceneTexture");
+		bloomTextureID = glGetUniformLocation(programID, "bloomTexture");
+		thresholdID = glGetUniformLocation(programID, "threshold");
+		bloomStrengthID = glGetUniformLocation(programID, "bloomStrength");
+		horizontalID = glGetUniformLocation(programID, "horizontal");
+		glBindVertexArray(0);
+	}
+
+	void render(GLuint sceneTexture, GLuint bloomTexture = 0) {
+		glDisable(GL_DEPTH_TEST); // flat square, no depth needed
+		glUseProgram(programID);
+		glBindVertexArray(vertexArrayID);
+		glEnableVertexAttribArray(0); //screen pos vec2
+		glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
+		glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, (void*)0);
+		glEnableVertexAttribArray(2); // uv coords vec2
+		glBindBuffer(GL_ARRAY_BUFFER, uvBufferID);
+		glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 0, (void*)0);
+		glActiveTexture(GL_TEXTURE0); //rendered scene
+		glBindTexture(GL_TEXTURE_2D, sceneTexture);
+		glUniform1i(sceneTextureID, 0);
+		glActiveTexture(GL_TEXTURE1);
+		glBindTexture(GL_TEXTURE_2D, bloomTexture);
+		glUniform1i(bloomTextureID, 1);
+		glUniform1f(thresholdID, bloomThreshold);// bright.frag
+		glUniform1f(bloomStrengthID, bloomOn ? bloomStrength : 0.0f); // post.frag
+		glUniform1i(horizontalID, horizontal); // blur.frag
+		glDrawArrays(GL_TRIANGLES, 0, 6); // draw 
+		glDisableVertexAttribArray(0);
+		glDisableVertexAttribArray(2);
+		glBindVertexArray(0);
+		glEnable(GL_DEPTH_TEST); //turn depth back on
+	}
+
+	void cleanup() {
+		glDeleteBuffers(1, &vertexBufferID);
+		glDeleteBuffers(1, &uvBufferID);
+		glDeleteVertexArrays(1, &vertexArrayID);
+		glDeleteProgram(programID);
+	}
+};
+
 //seed for the chunks
 static unsigned int chunkHash(int chunkX, int chunkZ) {
 	return ((unsigned int)chunkX * 73856093u) ^ ((unsigned int)chunkZ * 19349663u);
@@ -1955,6 +2105,9 @@ int main(void)
 		return -1;
 	}
 	makeFBO();
+	makeSceneFBO();
+	makeBloomFBO();
+
 
 	// Background
 	glClearColor(0.2f, 0.2f, 0.25f, 0.0f);
@@ -2029,6 +2182,12 @@ int main(void)
 	beacon.emissiveColor = beaconColor;
 	Pool pool; 
 	pool.initialize();
+	Screen screen;
+	Screen bright;
+	bright.initialize("../DesertJourney/shader/bright.frag");
+	Screen blur;
+	blur.initialize("../DesertJourney/shader/blur.frag");
+	screen.initialize("../DesertJourney/shader/post.frag");
 	// Camera setup
     glm::mat4 viewMatrix, projectionMatrix;
 	projectionMatrix = glm::perspective(glm::radians(FoV), (float)windowWidth / windowHeight, zNear, zFar);
@@ -2076,6 +2235,7 @@ int main(void)
 			}
 		}
 		beacon.position = glm::vec3(eye_center.x + beaconDirection.x * beaconDistance, eye_center.y + 60.0f, eye_center.z + beaconDirection.y * beaconDistance);//fixed dist in fixed direction
+		//updateSun(deltaTime); //for day night cycle
 		glm::vec3 sunPosition = eye_center - sunDirection * 50.0f; //sun pos = same direction of the sun in the sky (sun always above camera)
 		glm::mat4 lightView = glm::lookAt(sunPosition, sunPosition + sunDirection, lightUp); //looks in direction light travels
 		glm::mat4 lightProjection = glm::ortho(-shadowSize, shadowSize, -shadowSize, shadowSize, depthNear, depthFar); //ortho for sun liht (parallel sides)
@@ -2097,7 +2257,7 @@ int main(void)
 			tree2.renderDepth(lightSpaceMatrix, t.getModelMatrix());
 		}
 		fox.renderDepth(lightSpaceMatrix, foxModel); //fox shadow
-		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO); //off screen
 		//reset back to notrmal rendering
 		int screenWidth, screenHeight; 
 		glfwGetFramebufferSize(window, &screenWidth, &screenHeight);
@@ -2132,6 +2292,25 @@ int main(void)
 			tree2.render(vp, lightSpaceMatrix, t.getModelMatrix());
 		}
 		fox.render(vp, lightSpaceMatrix, foxModel);
+
+		//bloom 
+		glViewport(0, 0, bloomWidth, bloomHeight);
+		glBindFramebuffer(GL_FRAMEBUFFER, bloomFBO[0]);
+		bright.render(sceneColor);
+		for (int i = 0; i < 5; i++) {//blur between textures
+			blur.horizontal = 1;
+			glBindFramebuffer(GL_FRAMEBUFFER, bloomFBO[1]);
+			blur.render(bloomColor[0]);
+			blur.horizontal = 0;
+			glBindFramebuffer(GL_FRAMEBUFFER, bloomFBO[0]);
+			blur.render(bloomColor[1]);
+		}
+
+		//post processing
+		glBindFramebuffer(GL_FRAMEBUFFER, 0); 
+		glViewport(0, 0, screenWidth, screenHeight);
+		glClear(GL_COLOR_BUFFER_BIT);
+		screen.render(sceneColor, bloomColor[0]);
 
 		if (saveDepth) {
 			std::string filename = "shadow_depth.png";
@@ -2183,7 +2362,14 @@ int main(void)
 	}
 	glDeleteFramebuffers(1, &FBO);
 	glDeleteTextures(1, &shadowDepth);
-	
+	screen.cleanup();
+	glDeleteFramebuffers(1, &sceneFBO);
+	glDeleteTextures(1, &sceneColor);
+	glDeleteRenderbuffers(1, &sceneDepth);
+	bright.cleanup();
+	blur.cleanup();
+	glDeleteFramebuffers(2, bloomFBO);
+	glDeleteTextures(2, bloomColor);
 	
 	// Close OpenGL window and terminate GLFW
 	glfwTerminate();
@@ -2214,6 +2400,16 @@ static void key_callback(GLFWwindow *window, int key, int scancode, int action, 
 	if (key == GLFW_KEY_C && action == GLFW_PRESS)
 	{
 		freeCam= !freeCam; // 3P/free roam
+	}
+
+	if (key == GLFW_KEY_T && action == GLFW_PRESS)
+	{
+		pauseTime = !pauseTime; // pause day (sun moevemnt)
+	}
+
+		if (key == GLFW_KEY_B && action == GLFW_PRESS)
+	{
+		bloomOn = !bloomOn; // bloom on/off
 	}
 
 	if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)

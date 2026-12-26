@@ -10,6 +10,11 @@ uniform float dustHeight;
 
 out vec3 finalColor;
 
+vec3 screenToLight(vec3 screenColor) { //for post processing, og ligth vals 
+    vec3 t = pow(min(screenColor, vec3(0.999)), vec3(2.2)); // undo gamma 
+    return t/(1.0 - t);//undo rad/(1+rad)
+}
+
 void main() {
 	vec3 deepWater = vec3(0.05, 0.25, 0.30);
 	vec3 N = vec3(0.0, 1.0, 0.0); // flat water
@@ -22,4 +27,5 @@ void main() {
 	float heightAmount = exp(-max(worldPosition.y - dustHeight, 0.0) * 0.15);
 	float dustAmount = distanceAmount * mix(1.0, heightAmount, 1.0 - distanceAmount);
 	finalColor = mix(finalColor, fogColor, dustAmount);
+	finalColor = screenToLight(finalColor);
 }

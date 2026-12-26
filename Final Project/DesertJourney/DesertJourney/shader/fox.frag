@@ -49,6 +49,11 @@ float findShadow(float cosine) {
     return shadow/9.0;
 }
 
+vec3 screenToLight(vec3 screenColor) { //for post processing, og ligth vals 
+    vec3 t = pow(min(screenColor, vec3(0.999)), vec3(2.2)); // undo gamma 
+    return t/(1.0 - t);//undo rad/(1+rad)
+}
+
 void main()
 {
 	//  L(x,.)=(P_d/pi) * (N.L) * Phi/(4 * pi * r^2) -- Lab 3's Lambertian model
@@ -66,19 +71,15 @@ void main()
 	vec3 rad = (P_d/pi) * cosine * C; //direct light
     rad *= findShadow(cosine); //shadow mapping todo
 	rad += P_d * ambientLight; //sky light
-
-	// tone mapping + gamma correction (Lab 3)
-	vec3 tone_mapping = rad/(1 + rad);
-	float gamma =2.2;
-	finalColor = pow(tone_mapping, vec3(1/gamma));
+	finalColor = rad; 
 	//sandstorm
     float dist = length(worldPosition - cameraPosition);
     float distanceAmount = smoothstep(fogStart, fogEnd, dist);// more = further
     float heightAmount = exp(-max(worldPosition.y - dustHeight, 0.0) * 0.15); // less above dustheight
     float dustAmount = distanceAmount * mix(1.0, heightAmount, 1.0 - distanceAmount); //full at edge
-    finalColor = mix(finalColor, fogColor, dustAmount);
+    finalColor = mix(finalColor, screenToLight(fogColor), dustAmount);
 	if (emissiveColor != vec3(0.0)) {
 		float beamHeight = clamp((worldPosition.y - cameraPosition.y)/160.0, 0.0, 1.0); // 0 at eye level, 1 at top
-		finalColor = mix(emissiveColor, skyColor, 0.8 * beamHeight);//more haze at top 
+		finalColor = screenToLight(mix(emissiveColor, skyColor, 0.8 * beamHeight));//more haze at top 
 		}
 	}
