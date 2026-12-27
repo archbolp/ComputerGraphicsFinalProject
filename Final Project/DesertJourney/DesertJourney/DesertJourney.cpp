@@ -143,6 +143,16 @@ static GLuint sceneAmbient = 0;//sky
 static bool occlusionOn = true; //O toggle
 static float occlusionStrength = 1.5f;//1.0f
 
+//Ray tracer
+static GLuint rayFBO = 0;
+static GLuint rayNormal = 0;
+static GLuint rayDepth = 0;
+static int rayWidth = 0;
+static int rayHeight = 0;
+static bool rayOn = false;//G toggle
+static int shadowSamples = 4; //rays //8
+static float sunRadius = 0.05f; //bigger = softer shadows
+
 //direction of camera view from polar and azimuth angles
 static glm::vec3 getViewDirection() {
 	return glm::vec3(cos(viewPolar) * cos(viewAzimuth), sin(viewPolar), cos(viewPolar) * sin(viewAzimuth));
@@ -371,6 +381,26 @@ static void makeOcclusionFBO() {
 		glBindFramebuffer(GL_FRAMEBUFFER, occlusionFBO[i]);
 		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, occlusionColor[i], 0);
 	}
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+static void makeRayFBO() {
+	rayWidth = fbWidth/6;//1/4
+	rayHeight = fbHeight/6;
+	glGenTextures(1, &rayNormal);
+	glBindTexture(GL_TEXTURE_2D, rayNormal);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, rayWidth, rayHeight, 0, GL_RGBA, GL_FLOAT, NULL);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glGenTextures(1, &rayDepth);
+	glBindTexture(GL_TEXTURE_2D, rayDepth);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, rayWidth, rayHeight, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glGenFramebuffers(1, &rayFBO);
+	glBindFramebuffer(GL_FRAMEBUFFER, rayFBO);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, rayNormal, 0);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, rayDepth, 0);
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
@@ -1552,13 +1582,141 @@ static unsigned int chunkHash(int chunkX, int chunkZ) {
 	return ((unsigned int)chunkX * 73856093u) ^ ((unsigned int)chunkZ * 19349663u);
 }
 
-//places 1 BUILDING piece, rotates and levels it to right spot 
+//places 1 BUILDING piece, rotates to right spot 
 static void addShrinePiece(std::vector<Building> &ruins, glm::vec3 base, float angle, glm::vec3 local, glm::vec3 half, GLuint texture, GLuint programID, GLuint shadowProgramID) {
 	glm::mat4 turn = glm::rotate(glm::mat4(1.0f), glm::radians(angle), glm::vec3(0, 1, 0));
 	glm::vec3 offset = glm::vec3(turn * glm::vec4(local.x, 0.0f, local.z, 1.0f)); 
 	ruins.emplace_back();
 	ruins.back().initialize(glm::vec3(base.x + offset.x, 0.0f, base.z + offset.z), half, angle, glm::vec3(0, 1, 0), texture, programID, shadowProgramID);
 	ruins.back().position.y = base.y + local.y; 
+}
+
+//Ray Tracer
+struct Ray {
+	glm::vec3 origin;//start
+	glm::vec3 direction;//of travel
+};
+
+struct Triangle {
+	glm::vec3 v0, v1, v2;
+	int material;// 0 = diffuse 1 = mirror
+};
+
+struct Hit {
+	float t;//how far on ray
+	glm::vec3 position;
+	glm::vec3 normal;
+	int material;
+};
+
+struct Box {
+	glm::vec3 boxMin;
+	glm::vec3 boxMax;
+};
+
+// if ray goes thriugh box
+bool hitBox(const Ray &ray, const Box &box, float tMax) {
+	glm::vec3 t0 = (box.boxMin - ray.origin)/ray.direction;
+	glm::vec3 t1 = (box.boxMax - ray.origin)/ray.direction;
+	glm::vec3 tNear = glm::min(t0, t1);
+	glm::vec3 tFar = glm::max(t0, t1);
+	float enter = glm::max(glm::max(tNear.x, tNear.y), tNear.z);//last entered
+	float exit = glm::min(glm::min(tFar.x, tFar.y), tFar.z);//first left
+	return enter <= exit && exit > 0.0f && enter < tMax;
+}
+
+// which side point is on in/out
+bool insideEdge(glm::vec3 a, glm::vec3 b, glm::vec3 P, glm::vec3 N) {
+	return glm::dot(N, glm::cross(b - a, P - a)) >= 0;
+}
+
+// hit plane & inside all edges
+bool intersectTriangle(const Ray &ray, const Triangle &tri, float tMax, float &t) {
+	glm::vec3 N = glm::cross(tri.v1 - tri.v0, tri.v2 - tri.v0);  //normal
+	//parallel= no hit
+	float denom = glm::dot(N, ray.direction);
+	if (fabs(denom) < 1e-6f) return false;
+	// distance is in front of ray & in range
+	t = glm::dot(tri.v0 - ray.origin, N)/denom;
+	if (t < 1e-4f || t > tMax) return false;
+	//inside edges
+	glm::vec3 P = ray.origin + t * ray.direction;
+	return insideEdge(tri.v0, tri.v1, P, N) && insideEdge(tri.v1, tri.v2, P, N) && insideEdge(tri.v2, tri.v0, P, N);
+}
+
+// mirror
+bool traceRay(const Ray &ray, const std::vector<Triangle> &triangles, const std::vector<Box> &boxes, float tMax, Hit &hit) {
+	bool found = false;
+	for (size_t b = 0; b < boxes.size(); b++) {
+		if (!hitBox(ray, boxes[b], tMax)) continue;//skip
+		for (size_t i = b * 12; i < b * 12 + 12; i++) {
+			float t;
+			if (intersectTriangle(ray, triangles[i], tMax, t)) {
+				tMax = t;
+				found = true;
+				hit.t = t;
+				hit.position = ray.origin + t * ray.direction;
+				hit.normal = glm::normalize(glm::cross(triangles[i].v1 - triangles[i].v0, triangles[i].v2 - triangles[i].v0));
+				hit.material = triangles[i].material;
+			}
+		}
+	}
+	return found;//nearest hit
+}
+
+// shadows, stops at first hit
+bool isOccluded(const Ray &ray, const std::vector<Triangle> &triangles, const std::vector<Box> &boxes, float maxDistance) {
+	for (size_t b = 0; b < boxes.size(); b++) {
+		if (!hitBox(ray, boxes[b], maxDistance)) continue;//skip
+		for (size_t i = b * 12; i < b * 12 + 12; i++) {
+			float t;
+			if (intersectTriangle(ray, triangles[i], maxDistance, t)) return true;
+		}
+	}
+	return false;//no hit
+}
+
+//building triangles for ray tracer (3x3)
+static void gatherTriangles(std::map<std::pair<int, int>, std::vector<Building>> &chunkCache, int chunkX, int chunkZ, std::vector<Triangle> &triangles, std::vector<Box> &boxes) {
+	triangles.clear();
+	boxes.clear();
+	for (auto &chunk : chunkCache) {
+		if (abs(chunk.first.first - chunkX) > 1 || abs(chunk.first.second - chunkZ) > 1) continue; //too far
+		for (Building &ruin : chunk.second) {
+			glm::mat4 model = ruin.getModelMatrix();
+			Box box;
+			box.boxMin = glm::vec3(1e9f);
+			box.boxMax = glm::vec3(-1e9f);
+			for (int i = 0; i < 36; i += 3) {//12 triangles
+				Triangle tri;
+				glm::vec3 p[3];
+				for (int k = 0; k < 3; k++) {
+					int v = ruin.index_buffer_data[i + k];
+					p[k] = glm::vec3(model * glm::vec4(ruin.vertex_buffer_data[3*v], ruin.vertex_buffer_data[3*v + 1], ruin.vertex_buffer_data[3*v + 2], 1.0f)); //world space
+					box.boxMin = glm::min(box.boxMin, p[k]); //box
+					box.boxMax = glm::max(box.boxMax, p[k]); //box
+				}
+				tri.v0 = p[0]; tri.v1 = p[1]; tri.v2 = p[2];
+				tri.material = 0; //diffuse
+				triangles.push_back(tri);
+			}
+			boxes.push_back(box);
+		}
+	}
+}
+
+//sn = 8 points
+static std::vector<glm::vec3> getSunSamples() {
+	glm::vec3 toSun = -sunDirection;
+	glm::vec3 side = glm::normalize(glm::cross(toSun, glm::vec3(0, 0, 1)));
+	glm::vec3 upDir = glm::cross(side, toSun);
+	std::vector<glm::vec3> samples;
+	for (int i = 0; i < shadowSamples; i++) {
+		float angle = 2.0f * M_PI * i/shadowSamples;//poins split evenly
+		float r = sunRadius * sqrt((i + 0.5f)/shadowSamples);//spiral
+		samples.push_back(glm::normalize(toSun + side * cos(angle) * r + upDir * sin(angle) * r));
+	}
+	return samples;
 }
 
 //random buil;ding placement in chunks (lab 2)
@@ -2302,12 +2460,6 @@ struct Fox {
 
 int main(void)
 {
-	// TEST: OpenMP threads (remove after)
-	#pragma omp parallel
-	{
-		#pragma omp critical
-		std::cout << "thread " << omp_get_thread_num() << " of " << omp_get_num_threads() << std::endl;
-	}
 	// Initialise GLFW
 	if (!glfwInit())
 	{
@@ -2348,6 +2500,7 @@ int main(void)
 	makeSceneFBO();
 	makeBloomFBO();
 	makeOcclusionFBO();
+	makeRayFBO();
 
 
 	// Background
@@ -2439,13 +2592,19 @@ int main(void)
 
 	// Time and frame rate tracking
 	static double lastTime = glfwGetTime();
-	float time = 0.0f;			// Animation time 
-	float fTime = 0.0f;			// Time for measuring fps
+	float time = 0.0f;// Animation time 
+	float fTime = 0.0f;// Time for measuring fps
 	unsigned long frames = 0;
 
+	//Ray tracer
+	std::vector<Triangle> rayTriangles;
+	std::vector<Box> rayBoxes;
+	std::vector<glm::vec4> rayNormalData(rayWidth * rayHeight); 
+	std::vector<float> rayDepthData(rayWidth * rayHeight);
+	std::vector<glm::vec4> rayResult(rayWidth * rayHeight); //1 = lit, 0 =shadow
+	int lastChunkX = 99999, lastChunkZ = 99999;
 	do
 	{
-
 		// Update states for animation
         double currentTime = glfwGetTime();
         float deltaTime = float(currentTime - lastTime);
@@ -2478,6 +2637,11 @@ int main(void)
 			} else {
 				++it;
 			}
+		}
+		if (cameraChunkX != lastChunkX || cameraChunkZ != lastChunkZ) { // new chunk only
+			gatherTriangles(chunkCache, cameraChunkX, cameraChunkZ, rayTriangles, rayBoxes);
+			lastChunkX = cameraChunkX;
+			lastChunkZ = cameraChunkZ;
 		}
 		beacon.position = glm::vec3(eye_center.x + beaconDirection.x * beaconDistance, eye_center.y + 60.0f, eye_center.z + beaconDirection.y * beaconDistance);//fixed dist in fixed direction
 		//updateSun(deltaTime); //for day night cycle
@@ -2537,6 +2701,41 @@ int main(void)
 			tree2.render(vp, lightSpaceMatrix, t.getModelMatrix());
 		}
 		fox.render(vp, lightSpaceMatrix, foxModel);
+		if (rayOn) {
+			glBindFramebuffer(GL_READ_FRAMEBUFFER, sceneFBO);
+			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rayFBO);
+			glReadBuffer(GL_COLOR_ATTACHMENT1); //normals
+			glBlitFramebuffer(0, 0, fbWidth, fbHeight, 0, 0, rayWidth, rayHeight, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST); //1/4
+			glBindFramebuffer(GL_READ_FRAMEBUFFER, rayFBO);
+			glReadBuffer(GL_COLOR_ATTACHMENT0);
+			glReadPixels(0, 0, rayWidth, rayHeight, GL_RGBA, GL_FLOAT, rayNormalData.data());
+			glReadPixels(0, 0, rayWidth, rayHeight, GL_DEPTH_COMPONENT, GL_FLOAT, rayDepthData.data());
+			//soft shadow
+			glm::mat4 inverseVP = glm::inverse(projectionMatrix * viewMatrix);
+			std::vector<glm::vec3> sunSamples = getSunSamples();
+			double traceStart = omp_get_wtime();
+			#pragma omp parallel for //parallel processing 
+			for (int y = 0; y < rayHeight; y++) { 
+				for (int x = 0; x < rayWidth; x++) { //go thorough all pixels
+					int i = y * rayWidth + x;
+					float depth = rayDepthData[i];
+					if (depth >= 1.0f) { rayResult[i] = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f); continue; } //sky
+					glm::vec4 ndc((x + 0.5f)/rayWidth * 2.0f - 1.0f, (y + 0.5f)/rayHeight * 2.0f - 1.0f, depth * 2.0f - 1.0f, 1.0f);//-1 - 1
+					glm::vec4 world = inverseVP * ndc;
+					glm::vec3 P = glm::vec3(world)/world.w; // world pos
+					glm::vec3 N = glm::normalize(glm::vec3(rayNormalData[i]));
+					int lit = 0;
+					for (int s = 0; s < shadowSamples; s++) {//each ray point to sun point
+						Ray shadowRay;
+						shadowRay.origin = P + N * 0.05f; //off surface
+						shadowRay.direction = sunSamples[s];
+						if (!isOccluded(shadowRay, rayTriangles, rayBoxes, 100.0f)) lit++;
+					}
+					rayResult[i] = glm::vec4(0.0f, 0.0f, 0.0f, lit/(float)shadowSamples);
+				}
+			}
+			std::cout << "trace ms: " << (omp_get_wtime() - traceStart) * 1000.0 << std::endl; //check (remove after)	
+		}
 
 		//AO (enclosed pixel)
 		glViewport(0, 0, occlusionWidth, occlusionHeight);
@@ -2629,6 +2828,9 @@ int main(void)
 	blur.cleanup();
 	glDeleteFramebuffers(2, bloomFBO);
 	glDeleteTextures(2, bloomColor);
+	glDeleteFramebuffers(1, &rayFBO);
+	glDeleteTextures(1, &rayNormal);
+	glDeleteTextures(1, &rayDepth);
 	
 	// Close OpenGL window and terminate GLFW
 	glfwTerminate();
@@ -2684,6 +2886,11 @@ static void key_callback(GLFWwindow *window, int key, int scancode, int action, 
 	if (key == GLFW_KEY_O && action == GLFW_PRESS)
 	{
 		occlusionOn = !occlusionOn; // AO on/off
+	}
+
+		if (key == GLFW_KEY_G && action == GLFW_PRESS)
+	{
+		rayOn = !rayOn; //Ray Trace on/off
 	}
 
 	if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
