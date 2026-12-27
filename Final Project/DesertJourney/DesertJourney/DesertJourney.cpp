@@ -150,8 +150,11 @@ static GLuint rayDepth = 0;
 static int rayWidth = 0;
 static int rayHeight = 0;
 static bool rayOn = false;//G toggle
+static float rayBlend = 1.0f; 
 static int shadowSamples = 4; //rays //8
 static float sunRadius = 0.05f; //bigger = softer shadows
+static glm::vec3 ruinColor(0.6f, 0.5f, 0.4f); //reflectiosn
+static GLuint rayTexture = 0; 
 
 //direction of camera view from polar and azimuth angles
 static glm::vec3 getViewDirection() {
@@ -385,7 +388,7 @@ static void makeOcclusionFBO() {
 }
 
 static void makeRayFBO() {
-	rayWidth = fbWidth/6;//1/4
+	rayWidth = fbWidth/6;//1/4 //change back if needed
 	rayHeight = fbHeight/6;
 	glGenTextures(1, &rayNormal);
 	glBindTexture(GL_TEXTURE_2D, rayNormal);
@@ -401,6 +404,13 @@ static void makeRayFBO() {
 	glBindFramebuffer(GL_FRAMEBUFFER, rayFBO);
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, rayNormal, 0);
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, rayDepth, 0);
+	glGenTextures(1, &rayTexture);
+	glBindTexture(GL_TEXTURE_2D, rayTexture);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, rayWidth, rayHeight, 0, GL_RGBA, GL_FLOAT, NULL);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
@@ -1415,6 +1425,9 @@ struct Screen { //full screen, finished scene is drawn on
 	GLuint occlusionTextureID = 0;
 	GLuint occlusionStrengthID = 0;
 	GLuint showOcclusionID = 0;
+	GLuint rayTextureID = 0;
+	GLuint rayOnID = 0;
+	GLuint rayBlendID = 0;
 	int horizontal = 0;//blur direction 1 = left-right
 
 	void initialize(const char *fragmentShaderPath) {
@@ -1440,6 +1453,9 @@ struct Screen { //full screen, finished scene is drawn on
 		occlusionTextureID = glGetUniformLocation(programID, "occlusionTexture");
 		occlusionStrengthID = glGetUniformLocation(programID, "occlusionStrength");
 		showOcclusionID = glGetUniformLocation(programID, "showOcclusion");
+		rayTextureID = glGetUniformLocation(programID, "rayTexture");
+		rayOnID = glGetUniformLocation(programID, "rayOn");
+		rayBlendID = glGetUniformLocation(programID, "rayBlend");
 		glBindVertexArray(0);
 	}
 
@@ -1471,6 +1487,13 @@ struct Screen { //full screen, finished scene is drawn on
 			glBindTexture(GL_TEXTURE_2D, occlusionTexture);
 			glUniform1i(occlusionTextureID, 4);
 		}
+		if (rayOn) {
+			glActiveTexture(GL_TEXTURE5);
+			glBindTexture(GL_TEXTURE_2D, rayTexture);
+			glUniform1i(rayTextureID, 5);
+		}
+		glUniform1i(rayOnID, rayOn ? 1 : 0);//G
+		glUniform1f(rayBlendID, rayBlend); //x & z
 		glUniform1f(thresholdID, bloomThreshold);// bright.frag
 		glUniform1f(bloomStrengthID, bloomOn ? bloomStrength : 0.0f); // post.frag
 		glUniform1i(horizontalID, horizontal); // blur.frag
@@ -1489,6 +1512,7 @@ struct Screen { //full screen, finished scene is drawn on
 		glDeleteBuffers(1, &uvBufferID);
 		glDeleteVertexArrays(1, &vertexArrayID);
 		glDeleteProgram(programID);
+		glDeleteTextures(1, &rayTexture);
 	}
 };
 
@@ -2714,7 +2738,7 @@ int main(void)
 			glm::mat4 inverseVP = glm::inverse(projectionMatrix * viewMatrix);
 			std::vector<glm::vec3> sunSamples = getSunSamples();
 			double traceStart = omp_get_wtime();
-			#pragma omp parallel for //parallel processing 
+			#pragma omp parallel for schedule(dynamic)//parallel processing 
 			for (int y = 0; y < rayHeight; y++) { 
 				for (int x = 0; x < rayWidth; x++) { //go thorough all pixels
 					int i = y * rayWidth + x;
@@ -2732,9 +2756,24 @@ int main(void)
 						if (!isOccluded(shadowRay, rayTriangles, rayBoxes, 100.0f)) lit++;
 					}
 					rayResult[i] = glm::vec4(0.0f, 0.0f, 0.0f, lit/(float)shadowSamples);
+					//mirror reflection
+					if (rayNormalData[i].w > 0.5f) {//water only
+						glm::vec3 viewDir = glm::normalize(P - eye_center); //camera to pixel
+						Ray mirrorRay;
+						mirrorRay.origin = P + N * 0.05f;
+						mirrorRay.direction = glm::reflect(viewDir, N); //bounce
+						Hit hit;
+						glm::vec3 color = skyColor * 2.0f; //miss = sky
+						if (traceRay(mirrorRay, rayTriangles, rayBoxes, 200.0f, hit)) {//does ray hit anything
+							float diffuse = glm::max(glm::dot(hit.normal, -sunDirection), 0.0f); //Lambert (lab 3)
+							color = ruinColor * (sunIntensity * diffuse + ambientLight);
+						}
+						rayResult[i] = glm::vec4(color, rayResult[i].a); //rgb = reflection, a = shadow
+					}
 				}
 			}
-			std::cout << "trace ms: " << (omp_get_wtime() - traceStart) * 1000.0 << std::endl; //check (remove after)	
+			glBindTexture(GL_TEXTURE_2D, rayTexture); //CPU -> GPU
+			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, rayWidth, rayHeight, GL_RGBA, GL_FLOAT, rayResult.data());
 		}
 
 		//AO (enclosed pixel)
@@ -2797,7 +2836,7 @@ int main(void)
 	sky.cleanup();
 	sand.cleanup();
 	pool.cleanup();
-	for (auto &chunk : chunkCache) {
+	if (!(rayOn && rayBlend > 0.99f)) for (auto &chunk : chunkCache) { //only soft shadows if ray tracer on
 		for (Building &ruin : chunk.second) {
 			ruin.cleanup();
 		}
@@ -2891,6 +2930,16 @@ static void key_callback(GLFWwindow *window, int key, int scancode, int action, 
 		if (key == GLFW_KEY_G && action == GLFW_PRESS)
 	{
 		rayOn = !rayOn; //Ray Trace on/off
+	}
+
+	if (key == GLFW_KEY_Z && (action == GLFW_PRESS || action == GLFW_REPEAT))
+	{
+		rayBlend = glm::max(rayBlend - 0.1f, 0.0f);
+	}
+
+	if (key == GLFW_KEY_X && (action == GLFW_PRESS || action == GLFW_REPEAT))
+	{
+		rayBlend = glm::min(rayBlend + 0.1f, 1.0f);
 	}
 
 	if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
