@@ -726,10 +726,10 @@ struct Sand {
 };
 
 struct Building {
-	glm::vec3 position;		// Position of the box 
-	glm::vec3 scale;		// Size of the box in each axis
-	float rotationAngle;        //turn of axis in degrees
-	glm::vec3 rotationAxis;     //axis of rotation
+	glm::vec3 position;// Position of the box 
+	glm::vec3 scale;// Size of the box in each axis
+	float rotationAngle;//turn of axis in degrees
+	glm::vec3 rotationAxis;//axis of rotation
 
 	GLfloat vertex_buffer_data[72] = {	// Vertex definition for box
 		// Front face
@@ -1852,6 +1852,16 @@ static void generateChunk(int chunkX, int chunkZ, float chunkSize, std::vector<B
 			}
 		}
 	}
+	for (int i = 0; i < 6; i++) { //add ruins to oasis for mirror reflection showcase
+		float angle = 2.0f * M_PI * i/6.0f + 0.3f; //even
+		float dist = poolRadius + 8.0f; 
+		float x = poolCentre.x + cos(angle) * dist;
+		float z = poolCentre.y + sin(angle) * dist;
+		if ((int)floor(x/chunkSize) != chunkX || (int)floor(z/chunkSize) != chunkZ) continue; 
+		glm::vec3 scale = glm::vec3(0.6f, 3.0f, 0.4f) * ruinScale;
+		ruins.emplace_back();
+		ruins.back().initialize(glm::vec3(x, scale.y, z), scale, glm::degrees(angle), glm::vec3(0, 1, 0), textures[i % textures.size()], programID, shadowProgramID);
+	}
 }
 
 struct Fox {
@@ -2677,7 +2687,7 @@ int main(void)
 		glViewport(0, 0, shadowMapWidth, shadowMapHeight);//render with shadow map
 		glBindFramebuffer(GL_FRAMEBUFFER, FBO);
 		glClear(GL_DEPTH_BUFFER_BIT);
-		for (auto &chunk : chunkCache) { //draws every building to shadow map from sun view
+		if (!(rayOn && rayBlend > 0.01f)) for (auto &chunk : chunkCache) { //draws every building to shadow map from sun view
 			for (Building &ruin : chunk.second) {
 				ruin.renderDepth(lightSpaceMatrix);
 			}
