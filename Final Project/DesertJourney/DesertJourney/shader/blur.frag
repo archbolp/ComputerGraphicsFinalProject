@@ -1,5 +1,5 @@
 #version 330 core
-
+//gaussian
 // Input
 in vec2 uv;
 

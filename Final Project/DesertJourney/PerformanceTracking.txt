@@ -1,0 +1,21 @@
+Maachine Details - 
+MacBook Pro with an Apple M2 chip, 8-core CPU, 8 GB memory, running macOS Sequoia.
+
+Performance Tracking - 
+Bloom and AO on not moving - 75 - 82 fps
+Bloom and AO on walking - 73 - 79 fps
+Bloom and AO on running - 73 - 79 fps
+Bloom off, not moving - 74 - 83 fps
+Bloom off, running - 73 - 81 fps
+AO off, not moving - 76 - 84 fps
+AO off, running - 73 - 80 fps
+Bloom & AO off, not moving - 77 - 85 fps
+Bloom & Ao, running - 75 - 82 fps
+Ray Tracing, not moving - 17 - 30 fps
+Ray Tracing, walking - 17 - 30 fps
+Ray Tracing, running - 17 - 30 fps
+Ray Tracing, Bloom & Ao, not moving - 7 - 16 fps
+Ray Tracing, Bloom & Ao, walking - 6 - 15 fps
+Ray Tracing, Bloom & Ao, running - 4 - 12 fps
+Multi thread Ray tracer - 27 - 68 ms per frame range, avg = ~41ms
+Single Thread Ray Tracer - 93 - 216 ms per frame range, avg = ~141ms

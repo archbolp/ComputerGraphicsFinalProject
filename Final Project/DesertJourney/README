@@ -1,0 +1,31 @@
+Build & Run -
+cd DesertJourney
+mkdir build && cd build
+cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 ..
+make
+./DesertJourney
+
+Key binds -
+| Key | Action |
+|---|---|
+| W / S | Move forward/back |
+| A / D or mouse | Turn left/right |
+| Shift | Run |
+| C | Follow cam/free cam |
+| R | Reset came & fox |
+| Space | Pause/play animation |
+| G | Ray tracing on/ off (off at start) |
+| Z / X | Fade ray tracing out/in |
+| B | Bloom on/off |
+| V | Show bloom only |
+| O | Ambient occlusion on/off |
+| I | Show ambient occlusion only |
+| P | Save the shadow depth map |
+| Esc | Quit |
+
+Credits -
+Textures and models - Poly Haven 
+Fox - Khronos glTF Sample Assets 
+Libraries - GLFW, GLAD, GLM, tinygltf, stb_image, OpenMP
+
+Full acknowledgements are in the report.

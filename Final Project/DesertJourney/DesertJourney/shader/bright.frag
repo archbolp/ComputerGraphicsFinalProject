@@ -1,9 +1,9 @@
 #version 330 core
-
+//only keep pixels above thresh
 // Input
 in vec2 uv;
 
-uniform sampler2D sceneTexture; 
+uniform sampler2D sceneTexture; //HDR
 uniform float threshold;
 
 // Output

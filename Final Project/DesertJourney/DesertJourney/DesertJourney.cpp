@@ -64,10 +64,10 @@ static glm::vec3 sunIntensity(8.0f, 7.6f, 7.0f);   // sun intentsity
 static glm::vec3 ambientLight(0.25f, 0.30f, 0.40f); // light from sky and ground reflection
 
 //Day/Night 
-static float timeOfDay = 10.0f;  // 24 hr
-static float daySpeed = 0.2f;    // 1 day = 2 min
-static float sunTilt = 0.4f;     // tilted 
-static bool pauseTime = false;   // T to toggle on off
+static float timeOfDay = 10.0f; // 24 hr
+static float daySpeed = 0.2f; // 1 day = 2 min
+static float sunTilt = 0.4f; // tilted 
+static bool pauseTime = false; // T to toggle on off
 
 //Shadows
 static glm::vec3 lightUp(0, 0, 1);
@@ -105,8 +105,8 @@ static glm::vec3 beaconColor(0.95f, 0.97f, 1.0f); //white
 //Oasis
 static glm::vec2 poolCentre = glm::vec2(15.0f, 15.0f) + beaconDirection * 200.0f; // 100m from start towards beacon
 static float poolRadius = 20.0f;
-static float poolLevel = -3.0f;    // water height
-static float poolShore = 25.0f;    // width of slope
+static float poolLevel = -3.0f; // water height
+static float poolShore = 25.0f; //slope width 
 
 //Fox
 static float foxScale = 0.01f;
@@ -116,17 +116,17 @@ static float foxFace = 0.0f;//direction fox faces
 //screen framebuffer
 static GLuint sceneFBO = 0;//image
 static GLuint sceneColor = 0;// >1 for bloom
-static GLuint sceneDepth = 0; 
-static int fbWidth = 0;
+static GLuint sceneDepth = 0; //depth buffer (AO & Ray trae)
+static int fbWidth = 0;//screensize
 static int fbHeight = 0;
 
 //Bloom
 static GLuint bloomFBO[2] = {0, 0};//2half framebuffers for blur
 static GLuint bloomColor[2] = {0, 0}; //colour textures
-static int bloomWidth = 0;
+static int bloomWidth = 0;//halfscreen
 static int  bloomHeight = 0;
 static float bloomThreshold = 3.0f;
-static float bloomStrength = 0.5f; 
+static float bloomStrength = 0.5f;//glow added back
 static bool bloomOn = false; // B toggle
 static bool bloomOnly = false; //V toggle
 
@@ -136,25 +136,25 @@ static GLuint occlusionFBO[2] = {0, 0};//2half framebuffers for blur
 static GLuint occlusionColor[2] = {0, 0};//tex 1 = open 0 = closed
 static int occlusionWidth = 0;
 static int occlusionHeight = 0;
-static float occlusionRadius = 1.5f;//1.0f
+static float occlusionRadius = 1.5f;//1.0f how far around each pixel to check
 static float occlusionBias = 0.05f;//offset (for flat surfaces)
 static bool occlusionOnly = false;
 static GLuint sceneAmbient = 0;//sky
 static bool occlusionOn = true; //O toggle
-static float occlusionStrength = 1.5f;//1.0f
+static float occlusionStrength = 1.5f;//1.0f //darkness
 
 //Ray tracer
-static GLuint rayFBO = 0;
-static GLuint rayNormal = 0;
-static GLuint rayDepth = 0;
-static int rayWidth = 0;
+static GLuint rayFBO = 0;//small FBO
+static GLuint rayNormal = 0;//1/5 sixe
+static GLuint rayDepth = 0;//1/5 size
+static int rayWidth = 0;//1/5 screen
 static int rayHeight = 0;
 static bool rayOn = false;//G toggle
-static float rayBlend = 1.0f; 
-static int shadowSamples = 4; //rays //8
-static float sunRadius = 0.05f; //bigger = softer shadows
+static float rayBlend = 1.0f;//1=full RT
+static int shadowSamples = 6; //rays //8
+static float sunRadius = 0.1f; //bigger = softer shadows
 static glm::vec3 ruinColor(0.6f, 0.5f, 0.4f); //reflectiosn
-static GLuint rayTexture = 0; 
+static GLuint rayTexture = 0;//results sent to GPU
 
 //direction of camera view from polar and azimuth angles
 static glm::vec3 getViewDirection() {
@@ -217,7 +217,7 @@ static void updateCamera(float deltaTime) {
 	}
 	bool moving = glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS;
 	bool running = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS;
-	if (!moving) foxAni = 0;      // stand
+	if (!moving) foxAni = 0;  // stand
 	else if (running) foxAni = 2; //run
 	else foxAni = 1;//walk
 	float distToPool = glm::length(glm::vec2(foxPosition.x, foxPosition.z) - poolCentre);
@@ -303,10 +303,10 @@ static void makeFBO() {
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
-// hidden image drawn into normals
+// hidden HDR image drawn off screen (normal, colour, depth)
 static void makeSceneFBO() {
 	glfwGetFramebufferSize(window, &fbWidth, &fbHeight); //screen size
-	//colour
+	//colour >1.0
 	glGenTextures(1, &sceneColor);
 	glBindTexture(GL_TEXTURE_2D, sceneColor); 
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, fbWidth, fbHeight, 0, GL_RGBA, GL_FLOAT, NULL); 
@@ -322,7 +322,7 @@ static void makeSceneFBO() {
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	//ambient
+	//ambient (AO darkens)
 	glGenTextures(1, &sceneAmbient);
 	glBindTexture(GL_TEXTURE_2D, sceneAmbient);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, fbWidth, fbHeight, 0, GL_RGBA, GL_FLOAT, NULL);
@@ -330,7 +330,7 @@ static void makeSceneFBO() {
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	//depth 
+	//depth (AO & RT read)
 	glGenTextures(1, &sceneDepth);
 	glBindTexture(GL_TEXTURE_2D, sceneDepth);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, fbWidth, fbHeight, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL); //storage
@@ -387,16 +387,16 @@ static void makeOcclusionFBO() {
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
-static void makeRayFBO() {
-	rayWidth = fbWidth/6;//1/4 //change back if needed
-	rayHeight = fbHeight/6;
+static void makeRayFBO() {//small framebuffer, copies scene normals + depth for RT
+	rayWidth = fbWidth/5;//1/5 //change back if needed
+	rayHeight = fbHeight/5;
 	glGenTextures(1, &rayNormal);
-	glBindTexture(GL_TEXTURE_2D, rayNormal);
+	glBindTexture(GL_TEXTURE_2D, rayNormal);//n
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, rayWidth, rayHeight, 0, GL_RGBA, GL_FLOAT, NULL);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 	glGenTextures(1, &rayDepth);
-	glBindTexture(GL_TEXTURE_2D, rayDepth);
+	glBindTexture(GL_TEXTURE_2D, rayDepth);//d
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, rayWidth, rayHeight, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -405,7 +405,7 @@ static void makeRayFBO() {
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, rayNormal, 0);
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, rayDepth, 0);
 	glGenTextures(1, &rayTexture);
-	glBindTexture(GL_TEXTURE_2D, rayTexture);
+	glBindTexture(GL_TEXTURE_2D, rayTexture);//results (rgb = reflection & alpha = visiibility)
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, rayWidth, rayHeight, 0, GL_RGBA, GL_FLOAT, NULL);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -577,9 +577,9 @@ void Sky::cleanup() {
 
 struct Sand {
 
-	static const int gridSize = 64;     // quads per side
-	float chunkSize = 64.0f;            // m per side
-	std::vector<GLfloat> vertex_buffer_data;   // flat, height from sand.vert
+	static const int gridSize = 64;// quads per side
+	float chunkSize = 64.0f; // m per side
+	std::vector<GLfloat> vertex_buffer_data; // flat, height from sand.vert
 	std::vector<GLuint> index_buffer_data;
 
 
@@ -615,7 +615,7 @@ struct Sand {
 		for (int j = 0; j <= gridSize; j++) {
 			for (int i = 0; i <= gridSize; i++) {
 				vertex_buffer_data.push_back(i * step); // x
-				vertex_buffer_data.push_back(0.0f);     // y (shader)
+				vertex_buffer_data.push_back(0.0f);// y (shader)
 				vertex_buffer_data.push_back(j * step); // z
 				}
 			}
@@ -676,7 +676,7 @@ struct Sand {
 		glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
 		glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, 0);
 
-		 glm::mat4 mvp = cameraMatrix;   // positions are already in world space
+		 glm::mat4 mvp = cameraMatrix; // positions are already in world space
         glUniformMatrix4fv(mvpMatrixID, 1, GL_FALSE, &mvp[0][0]);
         glUniform1f(uvScaleID, uvScale);
 		glUniform2fv(chunkOffsetID, 1, &chunkOrigin[0]);//wheer to render chunk
@@ -790,7 +790,7 @@ struct Building {
 	};
 
 
-    // TODO: Define UV buffer data
+    //Define UV buffer data
     // ---------------------------
 	GLfloat uv_buffer_data[48] = {
 		// Front
@@ -955,11 +955,6 @@ struct Building {
 		emissiveColorID = glGetUniformLocation(programID, "emissiveColor");
 		skyColorID = glGetUniformLocation(programID, "skyColor");
 		isRuneID = glGetUniformLocation(programID, "isRune");
-        // TODO: Load a texture 
-
-        // TODO: Get a handle to texture sampler 
-        // -------------------------------------
-        // -------------------------------------
 	}
 
 	glm::mat4 getModelMatrix() { //builds model matrix based on position, rotation, and scale
@@ -1229,7 +1224,7 @@ for (size_t i= 0; i < triangleVertIndices.size(); i += 3) { //buffers
 	}
 
 	void renderDepth(glm::mat4 lightSpaceMatrix, glm::mat4 modelMatrix) { //gets depth from light source
-		glUseProgram(shadowProgramID);  //depth only shader
+		glUseProgram(shadowProgramID); //depth only shader
 		glBindVertexArray(vertexArrayID);
 		glEnableVertexAttribArray(0);
 		glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
@@ -1477,20 +1472,21 @@ struct Screen { //full screen, finished scene is drawn on
 			glBindTexture(GL_TEXTURE_2D, bloomTexture);
 			glUniform1i(bloomTextureID, 1);
 		}
-		if (ambientTexture != 0) {
+		if (ambientTexture != 0) { //for AO
 			glActiveTexture(GL_TEXTURE3);
 			glBindTexture(GL_TEXTURE_2D, ambientTexture);
 			glUniform1i(ambientTextureID, 3);
 		}
-		if (occlusionTexture != 0) { 
+		if (occlusionTexture != 0) { //AO blur
 			glActiveTexture(GL_TEXTURE4);
 			glBindTexture(GL_TEXTURE_2D, occlusionTexture);
 			glUniform1i(occlusionTextureID, 4);
 		}
 		if (rayOn) {
-			glActiveTexture(GL_TEXTURE5);
+			glActiveTexture(GL_TEXTURE5); //RT results
 			glBindTexture(GL_TEXTURE_2D, rayTexture);
 			glUniform1i(rayTextureID, 5);
+
 		}
 		glUniform1i(rayOnID, rayOn ? 1 : 0);//G
 		glUniform1f(rayBlendID, rayBlend); //x & z
@@ -1569,7 +1565,7 @@ struct AmbientOcclusion {
 	void render(glm::mat4 projectionMatrix, glm::mat4 viewMatrix) { //runs frames
 		glDisable(GL_DEPTH_TEST);
 		glUseProgram(quad.programID);
-		glm::mat4 inverseProjection = glm::inverse(projectionMatrix);
+		glm::mat4 inverseProjection = glm::inverse(projectionMatrix);//rebuild using depths
 		glm::vec2 noiseScale(occlusionWidth/4.0f, occlusionHeight/4.0f);//how much to use noise on image
 		glUniformMatrix4fv(projectionID, 1, GL_FALSE, &projectionMatrix[0][0]);
 		glUniformMatrix4fv(inverseProjectionID, 1, GL_FALSE, &inverseProjection[0][0]);
@@ -1577,7 +1573,7 @@ struct AmbientOcclusion {
 		glUniform3fv(kernelID, 16, &kernel[0][0]);//kernell (16directions)
 		glUniform2fv(noiseScaleID, 1, &noiseScale[0]);//dome size (half circle)
 		glUniform1f(radiusID, occlusionRadius);//for flat
-		glUniform1f(biasID, occlusionBias);
+		glUniform1f(biasID, occlusionBias);//flat doesnt darken itslef
 		glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, sceneDepth);   glUniform1i(depthTextureID, 0);//dist
 		glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, sceneNormal);  glUniform1i(normalTextureID, 1);//face
 		glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, noiseTexture); glUniform1i(noiseTextureID, 2);//rotations random
@@ -1633,7 +1629,7 @@ struct Hit {
 	int material;
 };
 
-struct Box {
+struct Box {//for RT for ruins
 	glm::vec3 boxMin;
 	glm::vec3 boxMax;
 };
@@ -1656,7 +1652,7 @@ bool insideEdge(glm::vec3 a, glm::vec3 b, glm::vec3 P, glm::vec3 N) {
 
 // hit plane & inside all edges
 bool intersectTriangle(const Ray &ray, const Triangle &tri, float tMax, float &t) {
-	glm::vec3 N = glm::cross(tri.v1 - tri.v0, tri.v2 - tri.v0);  //normal
+	glm::vec3 N = glm::cross(tri.v1 - tri.v0, tri.v2 - tri.v0); //normal
 	//parallel= no hit
 	float denom = glm::dot(N, ray.direction);
 	if (fabs(denom) < 1e-6f) return false;
@@ -1673,7 +1669,7 @@ bool traceRay(const Ray &ray, const std::vector<Triangle> &triangles, const std:
 	bool found = false;
 	for (size_t b = 0; b < boxes.size(); b++) {
 		if (!hitBox(ray, boxes[b], tMax)) continue;//skip
-		for (size_t i = b * 12; i < b * 12 + 12; i++) {
+		for (size_t i = b * 12; i < b * 12 + 12; i++) {//12 triangles per box
 			float t;
 			if (intersectTriangle(ray, triangles[i], tMax, t)) {
 				tMax = t;
@@ -1692,7 +1688,7 @@ bool traceRay(const Ray &ray, const std::vector<Triangle> &triangles, const std:
 bool isOccluded(const Ray &ray, const std::vector<Triangle> &triangles, const std::vector<Box> &boxes, float maxDistance) {
 	for (size_t b = 0; b < boxes.size(); b++) {
 		if (!hitBox(ray, boxes[b], maxDistance)) continue;//skip
-		for (size_t i = b * 12; i < b * 12 + 12; i++) {
+		for (size_t i = b * 12; i < b * 12 + 12; i++) {//12
 			float t;
 			if (intersectTriangle(ray, triangles[i], maxDistance, t)) return true;
 		}
@@ -1729,11 +1725,11 @@ static void gatherTriangles(std::map<std::pair<int, int>, std::vector<Building>>
 	}
 }
 
-//sn = 8 points
+//sn = 4 points
 static std::vector<glm::vec3> getSunSamples() {
-	glm::vec3 toSun = -sunDirection;
+	glm::vec3 toSun = -sunDirection;//up to sun
 	glm::vec3 side = glm::normalize(glm::cross(toSun, glm::vec3(0, 0, 1)));
-	glm::vec3 upDir = glm::cross(side, toSun);
+	glm::vec3 upDir = glm::cross(side, toSun); //side + upDir = flat across sun face
 	std::vector<glm::vec3> samples;
 	for (int i = 0; i < shadowSamples; i++) {
 		float angle = 2.0f * M_PI * i/shadowSamples;//poins split evenly
@@ -2633,10 +2629,10 @@ int main(void)
 	//Ray tracer
 	std::vector<Triangle> rayTriangles;
 	std::vector<Box> rayBoxes;
-	std::vector<glm::vec4> rayNormalData(rayWidth * rayHeight); 
-	std::vector<float> rayDepthData(rayWidth * rayHeight);
+	std::vector<glm::vec4> rayNormalData(rayWidth * rayHeight); //from GPU - n
+	std::vector<float> rayDepthData(rayWidth * rayHeight); //d from gpu 
 	std::vector<glm::vec4> rayResult(rayWidth * rayHeight); //1 = lit, 0 =shadow
-	int lastChunkX = 99999, lastChunkZ = 99999;
+	int lastChunkX = 99999, lastChunkZ = 99999; //forces 1st frame 
 	do
 	{
 		// Update states for animation
@@ -2709,7 +2705,7 @@ int main(void)
 		viewMatrix = glm::lookAt(eye_center, lookat, up);
 		sky.render(projectionMatrix, viewMatrix, eye_center);
 		glm::mat4 vp = projectionMatrix * viewMatrix;
-		int chunkX = (int)floor(eye_center.x/sand.chunkSize);   // current chunk
+		int chunkX = (int)floor(eye_center.x/sand.chunkSize); // current chunk
 		int chunkZ = (int)floor(eye_center.z/sand.chunkSize);
 		for (int dz = -chunkRadius; dz <= chunkRadius; dz++) {
 			for (int dx = -chunkRadius; dx <= chunkRadius; dx++) {
@@ -2735,19 +2731,18 @@ int main(void)
 			tree2.render(vp, lightSpaceMatrix, t.getModelMatrix());
 		}
 		fox.render(vp, lightSpaceMatrix, foxModel);
-		if (rayOn) {
+		if (rayOn) { //cpu ray tracer
 			glBindFramebuffer(GL_READ_FRAMEBUFFER, sceneFBO);
 			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rayFBO);
 			glReadBuffer(GL_COLOR_ATTACHMENT1); //normals
 			glBlitFramebuffer(0, 0, fbWidth, fbHeight, 0, 0, rayWidth, rayHeight, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST); //1/4
 			glBindFramebuffer(GL_READ_FRAMEBUFFER, rayFBO);
 			glReadBuffer(GL_COLOR_ATTACHMENT0);
-			glReadPixels(0, 0, rayWidth, rayHeight, GL_RGBA, GL_FLOAT, rayNormalData.data());
-			glReadPixels(0, 0, rayWidth, rayHeight, GL_DEPTH_COMPONENT, GL_FLOAT, rayDepthData.data());
+			glReadPixels(0, 0, rayWidth, rayHeight, GL_RGBA, GL_FLOAT, rayNormalData.data()); //gpu to cpu normals
+			glReadPixels(0, 0, rayWidth, rayHeight, GL_DEPTH_COMPONENT, GL_FLOAT, rayDepthData.data()); //gpu to cpu depth
 			//soft shadow
-			glm::mat4 inverseVP = glm::inverse(projectionMatrix * viewMatrix);
+			glm::mat4 inverseVP = glm::inverse(projectionMatrix * viewMatrix); // screen to world
 			std::vector<glm::vec3> sunSamples = getSunSamples();
-			double traceStart = omp_get_wtime();
 			#pragma omp parallel for schedule(dynamic)//parallel processing 
 			for (int y = 0; y < rayHeight; y++) { 
 				for (int x = 0; x < rayWidth; x++) { //go thorough all pixels
@@ -2758,14 +2753,14 @@ int main(void)
 					glm::vec4 world = inverseVP * ndc;
 					glm::vec3 P = glm::vec3(world)/world.w; // world pos
 					glm::vec3 N = glm::normalize(glm::vec3(rayNormalData[i]));
-					int lit = 0;
+					int lit = 0;//rays that reach sun
 					for (int s = 0; s < shadowSamples; s++) {//each ray point to sun point
 						Ray shadowRay;
 						shadowRay.origin = P + N * 0.05f; //off surface
 						shadowRay.direction = sunSamples[s];
 						if (!isOccluded(shadowRay, rayTriangles, rayBoxes, 100.0f)) lit++;
 					}
-					rayResult[i] = glm::vec4(0.0f, 0.0f, 0.0f, lit/(float)shadowSamples);
+					rayResult[i] = glm::vec4(0.0f, 0.0f, 0.0f, lit/(float)shadowSamples); //vis - 0 - 1
 					//mirror reflection
 					if (rayNormalData[i].w > 0.5f) {//water only
 						glm::vec3 viewDir = glm::normalize(P - eye_center); //camera to pixel
@@ -2785,23 +2780,22 @@ int main(void)
 			glBindTexture(GL_TEXTURE_2D, rayTexture); //CPU -> GPU
 			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, rayWidth, rayHeight, GL_RGBA, GL_FLOAT, rayResult.data());
 		}
-
 		//AO (enclosed pixel)
 		glViewport(0, 0, occlusionWidth, occlusionHeight);
 		glBindFramebuffer(GL_FRAMEBUFFER, occlusionFBO[0]);
-		ambientOcclusion.render(projectionMatrix, viewMatrix);
+		ambientOcclusion.render(projectionMatrix, viewMatrix);//1/2 size ao pass
 		glBindFramebuffer(GL_FRAMEBUFFER, occlusionFBO[1]);
 		occlusionBlur.render(occlusionColor[0]);// smoothing
 
 		//bloom 
 		glViewport(0, 0, bloomWidth, bloomHeight);
 		glBindFramebuffer(GL_FRAMEBUFFER, bloomFBO[0]);
-		bright.render(sceneColor);
+		bright.render(sceneColor);//only bright pixels
 		for (int i = 0; i < 5; i++) {//blur between textures
 			blur.horizontal = 1;
 			glBindFramebuffer(GL_FRAMEBUFFER, bloomFBO[1]);
 			blur.render(bloomColor[0]);
-			blur.horizontal = 0;
+			blur.horizontal = 0; //vertical
 			glBindFramebuffer(GL_FRAMEBUFFER, bloomFBO[0]);
 			blur.render(bloomColor[1]);
 		}
@@ -2811,7 +2805,7 @@ int main(void)
 		glViewport(0, 0, screenWidth, screenHeight);
 		glClear(GL_COLOR_BUFFER_BIT);
 		if (bloomOnly) screen.render(bloomColor[0]);
-		else screen.render(sceneColor, bloomColor[0], sceneAmbient, occlusionColor[1]);
+		else screen.render(sceneColor, bloomColor[0], sceneAmbient, occlusionColor[1]);//combine everything & tone mapo
 
 		if (saveDepth) {
 			std::string filename = "shadow_depth.png";
@@ -2856,7 +2850,7 @@ int main(void)
 	treeTrunk.cleanup();
 	treeLeaves.cleanup();
 	tree2.cleanup();
-	glDeleteProgram(buildingProgramID);   // delete once (shared by all)
+	glDeleteProgram(buildingProgramID);  // delete once (shared by all)
 	glDeleteProgram(shadowProgramID);
 	for (GLuint tex : buildingTextures) {
 		glDeleteTextures(1, &tex);

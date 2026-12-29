@@ -5,7 +5,7 @@
 // Input
 in vec2 uv;
 
-uniform sampler2D sceneTexture; 
+uniform sampler2D sceneTexture; //raw AO
 
 // Output
 out float occlusion;
